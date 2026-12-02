@@ -1,0 +1,29 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Cocos Creator (generated)
+apps/minigame-car/library/
+apps/minigame-car/temp/
+apps/minigame-car/local/
+apps/minigame-car/profiles/
+apps/minigame-car/native/
+
+# local tooling / caches
+.pnpm-store/
+.workbuddy/
+canvas/
+.ohmygame-install-pending
+
+.ohmygame/
+
+# WeChat DevTools / local build artifacts
+apps/minigame-car/project.config.json
+apps/minigame-car/project.private.config.json
+apps/minigame-car/build-templates/
+apps/minigame-car/tools/

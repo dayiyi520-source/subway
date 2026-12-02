@@ -1,0 +1,6 @@
+{
+  "name": "下一站，别挤了！",
+  "description": "竖屏像素风公交调度与三人组消除休闲益智游戏原型",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

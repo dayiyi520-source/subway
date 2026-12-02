@@ -1,0 +1,157 @@
+/* AUTO-GENERATED from packages/core/src — do not edit here. */
+export type DestinationId = 'park' | 'beach' | 'campus' | 'nightmarket' | 'techpark';
+
+export type ProfessionId =
+  | 'courier'
+  | 'nurse'
+  | 'student'
+  | 'pupil'
+  | 'commuter'
+  | 'inspector'
+  | 'doctor'
+  | 'delivery'
+  | 'elder'
+  | 'photographer'
+  | 'runner'
+  | 'musician'
+  | 'shopper'
+  | 'coder'
+  | 'tourist';
+
+export type SpecialRole = 'normal' | 'cutter' | 'hogger';
+
+export type PropType = 'swap' | 'remove' | 'shout' | 'hint' | 'pause';
+
+export type CodexRarity = 'legendary' | 'rare' | 'common';
+
+export type CodexRoleKey =
+  | 'vip'
+  | 'inspector'
+  | 'doctor'
+  | 'nurse'
+  | 'courier'
+  | 'pupil'
+  | 'frozen'
+  | 'umbrella'
+  | 'student'
+  | 'cutter'
+  | 'hogger'
+  | 'commuter'
+  | 'delivery'
+  | 'elder'
+  | 'photographer'
+  | 'runner'
+  | 'musician'
+  | 'shopper'
+  | 'coder'
+  | 'tourist';
+
+export type GameScreenState =
+  | 'TITLE_MENU'
+  | 'LEVEL_SELECT'
+  | 'ACHIEVEMENTS'
+  | 'LEADERBOARD'
+  | 'PLAYING'
+  | 'PAUSED'
+  | 'SIMULATED_AD'
+  | 'VICTORY'
+  | 'GAME_OVER'
+  | 'ENDLESS_OVER';
+
+export interface Passenger {
+  id: string;
+  destination: DestinationId | null; // null only for 'hogger' (赖座者)
+  profession: ProfessionId;
+  role: SpecialRole;
+  seatCost?: 1 | 2; // 背包学生占用 2 个车厢座位，其余默认 1
+  pairId?: string; // 小学生手拉手配对标识：相邻同 pairId 一起上车
+  cutterMovesLeft?: number; // Counts down each boarding action until cutter jumps ahead
+  umbrellaHidden?: boolean; // Temporary rain occlusion
+  isVip?: boolean; // 重要人物：在站台时定期变换目的地，上车后锁定，必须上车否则失败
+  vipShiftSeconds?: number; // 距离下次目的地变换的秒数
+  frozenClicksLeft?: number; // 冻结车票：需其他乘客上车 N 次后解冻才可上车
+}
+
+export interface PropCounts {
+  swap: number;
+  remove: number;
+  shout: number;
+  hint: number;
+}
+
+export interface DetourRule {
+  triggerAtDelivered: number;
+  newRouteStops: DestinationId[];
+  message: string;
+}
+
+export interface SkipStopPhase {
+  minDelivered: number;
+  skippedStops: DestinationId[];
+  message: string;
+}
+
+export interface SkipStopRule {
+  phases: SkipStopPhase[];
+}
+
+export interface MatchTimeBonus {
+  baseSeconds: number; // e.g. +2s per trio match
+  comboSeconds: number; // e.g. +3s when combo >= 2
+}
+
+export interface LevelConfig {
+  id: number;
+  name: string;
+  stageLabel: string;
+  subtitle: string;
+  routeName: string;
+  routeStops: DestinationId[];
+  timerSeconds: number | null; // null = no timer (tutorial levels 1-5)
+  targetDelivered: number;
+  lanes: Passenger[][]; // lanes[laneIdx][0] is the front-most passenger
+  surgePool?: Passenger[]; // 高峰潮汐：站外候车波次，随着站台空位动态补入队尾
+  surgeTriggerRemaining?: number; // 当站台总人数 <= 此值时涌入下一波潮汐
+  props: PropCounts;
+  hasCourier: boolean;
+  hasNurse: boolean;
+  hasStudentBackpack?: boolean;
+  hasPupilPair?: boolean;
+  hasTroublemakers: boolean;
+  vipEligible?: boolean; // 第 16 关起进入随机 VIP 概率池
+  allowSimulatedAd: boolean;
+  tutorialTip?: string;
+  detourRule?: DetourRule;
+  skipStopRule?: SkipStopRule;
+  matchTimeBonus?: MatchTimeBonus;
+  starTimeThresholds?: [number, number]; // [3-star remaining sec, 2-star remaining sec]
+}
+
+export interface HintRecommendation {
+  type: 'board' | 'remove' | 'swap' | 'shout';
+  laneIndices?: number[];
+  seatIndex?: number;
+  message: string;
+}
+
+export interface SaveData {
+  unlockedLevel: number;
+  stars: Record<number, number>;
+  tickets: number;
+  endlessBestDelivered: number;
+  endlessBestCombo: number;
+  endlessBestStops: number;
+  campaignBestCombo: number;
+  totalDelivered: number;
+  codexStats: Partial<Record<CodexRoleKey, number>>;
+  muted: boolean;
+  vipMissedStreak: number; // 连续未触发重要人物的关卡次数（>5关升至50%，>10关下关100%必出）
+  playerName?: string;
+  lastCheckInDate?: string;
+}
+
+export interface AdRewardContext {
+  kind: 'revive' | 'double_tickets';
+  baseTickets?: number;
+  onComplete: () => void;
+}

@@ -12,12 +12,17 @@ import { AdService, createAdService } from './AdService';
 import { track } from './Analytics';
 import { AchievementsView } from './AchievementsView';
 import { AudioManager } from './AudioManager';
+import { CloudScore } from './CloudScore';
 import { DailyView } from './DailyView';
 import { GameView } from './GameView';
 import { HomeView } from './HomeView';
+import { LeaderboardView } from './LeaderboardView';
+import { buildShareQuery, onFriendIntent, readLaunchIntent } from './LaunchQuery';
+import type { FriendIntent } from './LaunchQuery';
 import { LevelSelectView } from './LevelSelectView';
 import { SaveStore } from './SaveStore';
 import { ShareService, createShareService } from './ShareService';
+import { generateShareCard } from './ShareCard';
 import { UiAssets } from './UiAssets';
 
 const { ccclass } = _decorator;
@@ -47,6 +52,7 @@ export class GameController extends Component {
   private selectView: LevelSelectView = null!;
   private dailyView: DailyView = null!;
   private achievementsView: AchievementsView = null!;
+  private leaderboardView: LeaderboardView = null!;
   private save: SaveStore = null!;
   private ad: AdService = null!;
   private share: ShareService = null!;
@@ -66,6 +72,8 @@ export class GameController extends Component {
   private doubled = false;
   /** Seconds remaining before a pending share-revive may be granted. */
   private shareRevivePending = 0;
+  /** Friend challenge/help intent waiting to be consumed after home is shown. */
+  private pendingIntent: FriendIntent | null = null;
 
   onLoad(): void {
     AudioManager.instance.init(this.node);
@@ -74,6 +82,13 @@ export class GameController extends Component {
     AudioManager.instance.setMuted(this.save.data.muted);
     this.ad = createAdService();
     this.share = createShareService();
+    // Passive share (top-right "..." menu) always advertises this game.
+    this.share.onShareAppMessage?.(() => ({
+      title: '下一站，别挤了！同站三人凑齐就能发车，来试试？',
+    }));
+    CloudScore.instance.init();
+    // Publish the current bests at startup so friends see an up-to-date card.
+    CloudScore.instance.sync(this.save);
     const checkIn = this.save.checkInToday();
     if (checkIn) {
       track('daily_checkin', { streak: checkIn.streak, tickets: checkIn.tickets });
@@ -101,6 +116,9 @@ export class GameController extends Component {
       onShare: () => {
         this.requestShareRevive();
       },
+      onShareScore: () => {
+        this.shareScoreCard();
+      },
     });
 
     this.view.setMuteLabel(this.save.data.muted);
@@ -110,7 +128,7 @@ export class GameController extends Component {
       onSelect: () => this.openSelect(),
       onEndless: () => this.startEndless(),
       onDaily: () => this.dailyView.show(),
-      onRank: () => this.homeView.notice('排行榜开发中'),
+      onRank: () => this.openLeaderboard(),
       onAchievements: () => this.achievementsView.show(),
       onSound: () => this.toggleMute(),
     });
@@ -131,12 +149,42 @@ export class GameController extends Component {
     this.achievementsView = new AchievementsView(this.save, () => this.achievementsView.hide());
     this.achievementsView.build(this.node);
 
+    this.leaderboardView = new LeaderboardView(this.save, () => {
+      this.leaderboardView.hide();
+      CloudScore.instance.onRank(null);
+    });
+    this.leaderboardView.build(this.node);
+
     this.openHome();
 
     if (checkIn) {
       this.homeView.notice(
         `每日签到 +${checkIn.tickets} 票根（连续 ${checkIn.streak} 天）`
       );
+    }
+
+    // Friend share-card entry: cold start + warm start.
+    this.pendingIntent = readLaunchIntent();
+    onFriendIntent((intent) => {
+      this.pendingIntent = intent;
+      this.consumeFriendIntent();
+    });
+    this.scheduleOnce(() => this.consumeFriendIntent(), 0.2);
+  }
+
+  /** Honor a friend's challenge or help request from a shared card. */
+  private consumeFriendIntent(): void {
+    const intent = this.pendingIntent;
+    if (!intent) return;
+    this.pendingIntent = null;
+    if (intent.mode === 'challenge') {
+      this.homeView.notice(`好友向你发起第 ${intent.level} 关挑战！`);
+      this.startLevel(intent.level);
+      track('friend_challenge_enter', { level: intent.level });
+    } else {
+      this.homeView.notice(`好友请你帮忙：第 ${intent.level} 关，试试能否通关！`);
+      this.startLevel(intent.level);
+      track('friend_help_enter', { level: intent.level });
     }
   }
 
@@ -307,8 +355,13 @@ export class GameController extends Component {
       this.endlessDelivered,
       this.endlessCombo
     );
+    CloudScore.instance.sync(this.save);
     this.view.setTickets(this.save.data.tickets);
     this.view.toast(`到达终点站！+15 票根 · 已过 ${this.endlessStops} 站`, 2.6);
+    // Endless wave clear = another train departure, but a shorter cue than a
+    // full level win so back-to-back waves do not feel exhausting.
+    AudioManager.instance.play('victory', 0.6);
+    AudioManager.instance.vibrate('medium');
     track('endless_wave_clear', {
       wave: this.endlessWave,
       stops: this.endlessStops,
@@ -331,6 +384,7 @@ export class GameController extends Component {
 
     this.save.noteDelivered(this.state.delivered);
     this.save.noteEndlessRun(this.endlessStops, totalDelivered, combo);
+    CloudScore.instance.sync(this.save);
     this.view.showEndlessResult(
       this.endlessStops,
       totalDelivered,
@@ -396,6 +450,11 @@ export class GameController extends Component {
     this.selectView.show();
   }
 
+  private openLeaderboard(): void {
+    this.leaderboardView.show();
+    track('rank_open');
+  }
+
   private pause(): void {
     if (!this.inLevel || this.paused) return;
     if (!this.state || this.state.status !== 'playing') return;
@@ -459,12 +518,64 @@ export class GameController extends Component {
     this.save.addTickets(this.state.ticketsEarned);
     this.view.setTickets(this.save.data.tickets);
     this.view.markDoubled();
+    AudioManager.instance.feedbackBonus();
     this.view.toast(`票根 ×2：+${this.state.ticketsEarned}`, 2.6);
     track('double_tickets', {
       level: this.levelId,
       amount: this.state.ticketsEarned,
     });
     this.noteAdAndClaim();
+  }
+
+  /**
+   * Share a brag card. Builds a pixel poster from the latest result and packs a
+   * friend-challenge query so taps drop straight into the same level.
+   */
+  private async shareScoreCard(): Promise<void> {
+    let headline = '我在《下一站，别挤了！》等你来挑战';
+    let detail = '同站三人凑齐，叮！地铁发车';
+    let footer = '快来帮我看看这队怎么排';
+    let badge: string | undefined;
+    let badgeLabel: string | undefined;
+    let queryLevel = this.save.data.unlocked;
+
+    if (this.state && !this.isEndless) {
+      const level = this.state.level.id;
+      queryLevel = level;
+      if (this.state.status === 'won') {
+        const stars = this.state.stars ?? 1;
+        headline = `我在第 ${level} 关拿到 ${stars} 星！`;
+        detail = `送达 ${this.state.delivered} 人 · 最高连消 ${this.state.maxCombo}`;
+        footer = '敢不敢来挑战这一关？';
+        badge = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+        badgeLabel = `第 ${level} 关`;
+      } else {
+        headline = `第 ${level} 关把我难住了，快来救救我！`;
+        detail = `车厢已满 · 送达 ${this.state.delivered} 人`;
+        footer = '好友助力，看你能排几队';
+        badge = String(level);
+        badgeLabel = '求助关卡';
+      }
+    } else if (this.isEndless) {
+      const stops = this.endlessStops + (this.state?.status === 'lost' ? 0 : 1);
+      headline = `我在末班车坚持了 ${stops} 站！`;
+      detail = `送达 ${this.endlessDelivered} 人 · 最高连消 ${this.endlessCombo}`;
+      footer = '来试试你能撑几站';
+      badge = String(stops);
+      badgeLabel = '站';
+    }
+
+    const imageUrl = await generateShareCard({
+      headline,
+      detail,
+      footer,
+      badge,
+      badgeLabel,
+    });
+    const query = buildShareQuery('challenge', queryLevel);
+    void this.share.share({ title: headline, imageUrl: imageUrl ?? undefined, query });
+    this.view.toast('分享成功 · 好友点卡片即可来挑战', 2.4);
+    track('share_score_card', { level: queryLevel });
   }
 
   /**
@@ -485,7 +596,10 @@ export class GameController extends Component {
     }
 
     // Fire-and-forget: do not branch on the resolved value.
-    void this.share.share('我在《下一站，别挤了！》卡关了，帮我看看这队怎么排？');
+    void this.share.share({
+      title: '我在《下一站，别挤了！》卡关了，帮我看看这队怎么排？',
+      query: buildShareQuery('help', this.levelId),
+    });
     this.shareRevivePending = SHARE_REVIVE_COOLDOWN;
     this.view.toast(`分享已发起，${SHARE_REVIVE_COOLDOWN} 秒后自动助力复活`, SHARE_REVIVE_COOLDOWN);
     track('share_revive_request', { level: this.levelId });
@@ -512,6 +626,7 @@ export class GameController extends Component {
     this.state = result.state;
     this.view.hideResult();
     this.view.render(this.state, true);
+    AudioManager.instance.feedbackBonus(true);
     this.view.toast(`${source}复活成功！+${REVIVE_SECONDS} 秒`);
     track('revive_success', { level: this.levelId, source });
   }
@@ -536,7 +651,7 @@ export class GameController extends Component {
   /* Actions                                                             */
   /* ------------------------------------------------------------------ */
 
-  private dispatch(action: GameAction): void {
+  private dispatch(action: GameAction, fromAuto = false): void {
     if (!this.inLevel || this.paused) return;
     if (!this.state || this.state.status !== 'playing' || this.busy) return;
 
@@ -563,6 +678,15 @@ export class GameController extends Component {
       const firstAlight = result.events.find((e) => e.type === 'alighted');
       const beforeSeats =
         firstAlight && firstAlight.type === 'alighted' ? firstAlight.seatsBeforeAlight : [];
+      // One tap may resolve a whole chain of matches. Fire a single combined
+      // sound + buzz here instead of letting present() stack one per event.
+      // Auto-clear (last few passengers) keeps the sound but drops the haptics
+      // so the phone does not buzz 3x/second on its own.
+      if (fromAuto) {
+        AudioManager.instance.play(combo >= 2 ? 'combo' : 'alight', 0.32);
+      } else {
+        AudioManager.instance.feedbackAlight(combo);
+      }
       this.view.playAlightSequence(
         beforeSeats,
         result.state,
@@ -580,32 +704,34 @@ export class GameController extends Component {
       this.view.render(this.state, false);
     }
 
-    this.present(result.events);
+    this.present(result.events, fromAuto);
   }
 
   /* ------------------------------------------------------------------ */
   /* Events -> presentation                                              */
   /* ------------------------------------------------------------------ */
 
-  private present(events: GameEvent[]): void {
+  private present(events: GameEvent[], fromAuto = false): void {
     if (!this.state) return;
 
     for (const event of events) {
       switch (event.type) {
         case 'boarded':
-          AudioManager.instance.play('board');
+          // Strong cue for a deliberate tap; a quiet tick during auto-clear.
+          if (fromAuto) AudioManager.instance.play('board', 0.3);
+          else AudioManager.instance.feedbackBoard();
           break;
         case 'vipSpawned':
           this.view.toast(event.message);
+          AudioManager.instance.feedbackVip();
           break;
         case 'alighted':
-          // The alight banner + combo float in GameView now carry this message;
-          // duplicating it as a toast made three overlapping texts on one tap.
-          AudioManager.instance.play(event.combo >= 2 ? 'combo' : 'alight');
-          AudioManager.instance.vibrate('light');
+          // Sound + haptics are aggregated once per tap in dispatch() above.
+          // The alight banner + combo float in GameView carry the message.
           break;
         case 'thawed':
           AudioManager.instance.play('thaw');
+          AudioManager.instance.vibrate('light');
           this.view.toast('❄ 车票已解冻');
           break;
         case 'cutterMoved':
@@ -613,6 +739,7 @@ export class GameController extends Component {
           break;
         case 'surgeArrived':
           AudioManager.instance.play('surge');
+          AudioManager.instance.vibrate('medium');
           this.view.toast(`高峰潮汐涌入 +${event.count} 人`);
           break;
         case 'detour':
@@ -623,12 +750,18 @@ export class GameController extends Component {
           break;
         case 'vipShifted':
           this.view.toast(`★ 重要人物改变行程：${DEST_NAME[event.destination]}`);
+          AudioManager.instance.feedbackVip();
           break;
         case 'vipBoarded':
           this.view.toast(`★ 重要人物已上车（${DEST_NAME[event.destination]}）`);
+          AudioManager.instance.feedbackVip();
           break;
         case 'bonus':
           this.view.toast(event.message);
+          // nurse / doctor / inspector are life-saving buffs -> stronger buzz.
+          AudioManager.instance.feedbackBonus(
+            event.kind === 'nurse' || event.kind === 'doctor' || event.kind === 'inspector'
+          );
           break;
         case 'propUsed':
           AudioManager.instance.play('prop');
@@ -652,6 +785,7 @@ export class GameController extends Component {
             this.state.ticketsEarned,
             this.state.maxCombo
           );
+          CloudScore.instance.sync(this.save);
           this.view.setTickets(this.save.data.tickets);
           this.save.noteWin(this.state.stars ?? 1);
           const taskNote = this.claimDailyTasks(false);
@@ -659,8 +793,8 @@ export class GameController extends Component {
             level: this.state.level.id,
             stars: this.state.stars ?? 1,
           });
-          AudioManager.instance.play('victory');
-          AudioManager.instance.vibrate('heavy');
+          // Train reaches the terminus and departs: long haptic + victory jingle.
+          AudioManager.instance.feedbackDepart();
           this.scheduleOnce(() => {
             this.view.playTrainDepart(() => {
               if (this.state) {
@@ -672,14 +806,12 @@ export class GameController extends Component {
         case 'failed':
           if (this.isEndless) {
             track('endless_over', { stops: this.endlessStops });
-            AudioManager.instance.play('fail');
-            AudioManager.instance.vibrate('heavy');
+            AudioManager.instance.feedbackFail();
             this.finishEndless();
             break;
           }
           track('level_fail', { level: this.state.level.id });
-          AudioManager.instance.play('fail');
-          AudioManager.instance.vibrate('heavy');
+          AudioManager.instance.feedbackFail();
           this.view.showResult(this.state, false);
           break;
         default:
@@ -702,7 +834,7 @@ export class GameController extends Component {
     this.autoTimer += dt;
     if (this.autoTimer >= AUTO_CLEAR_INTERVAL) {
       this.autoTimer = 0;
-      this.dispatch({ type: 'board', lane: plan[0] });
+      this.dispatch({ type: 'board', lane: plan[0] }, true);
     }
   }
 }

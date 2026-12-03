@@ -136,6 +136,7 @@ export interface GameViewHandlers {
   onToggleMute: () => void;
   onDouble: () => void;
   onShare: () => void;
+  onShareScore: () => void;
 }
 
 @ccclass('GameView')
@@ -150,6 +151,7 @@ export class GameView extends Component {
   private onToggleMute: () => void = () => {};
   private onDouble: () => void = () => {};
   private onShare: () => void = () => {};
+  private onShareScore: () => void = () => {};
 
   private state: GameState | null = null;
   /** Our own container — must NOT wipe Canvas children (the Camera lives there). */
@@ -212,6 +214,7 @@ export class GameView extends Component {
   private overlayRetry: Button | null = null;
   private overlaySelectBtn: Button | null = null;
   private overlayExtra: Button | null = null;
+  private overlayShareScore: Button | null = null;
   private resultPrimaryMode: 'revive' | 'next' | 'select' | 'endless' = 'next';
   private extraMode: 'double' | 'share' | 'homeEndless' | 'none' = 'none';
   private endlessRestart: (() => void) | null = null;
@@ -245,6 +248,7 @@ export class GameView extends Component {
     this.onToggleMute = handlers.onToggleMute;
     this.onDouble = handlers.onDouble;
     this.onShare = handlers.onShare;
+    this.onShareScore = handlers.onShareScore;
     this.build();
   }
 
@@ -655,9 +659,9 @@ export class GameView extends Component {
     // Pixel panel: 3px ink border + 4px hard drop, matching Web's .pixel-box.
     const panelNode = new Node('resultPanel');
     panelNode.setParent(this.overlay);
-    panelNode.addComponent(UITransform).setContentSize(640, 620);
+    panelNode.addComponent(UITransform).setContentSize(640, 700);
     const panelG = panelNode.addComponent(Graphics);
-    drawPixelRect(panelG, -310, -300, 620, 600, COLORS.panel, {
+    drawPixelRect(panelG, -310, -350, 620, 680, COLORS.panel, {
       shadow: true,
       borderWidth: 3,
     });
@@ -685,6 +689,18 @@ export class GameView extends Component {
 
     this.overlayExtra = this.makeButton(this.overlay, '票根 ×2', 150, 70, 160, -210, '#D97706');
     this.overlayExtra.node.on(Node.EventType.TOUCH_END, () => this.onExtra(), this);
+
+    // Share brag card — available on every result (win / fail / endless).
+    this.overlayShareScore = this.makeButton(
+      this.overlay,
+      '分享战绩 · 叫好友来挑战',
+      460,
+      72,
+      0,
+      -292,
+      '#2563EB'
+    );
+    this.overlayShareScore.node.on(Node.EventType.TOUCH_END, () => this.onShareScore(), this);
 
     this.overlay.active = false;
 
@@ -1761,6 +1777,7 @@ export class GameView extends Component {
     }
     if (this.overlayRetry) this.overlayRetry.node.active = false;
     if (this.overlaySelectBtn) this.overlaySelectBtn.node.active = false;
+    if (this.overlayShareScore) this.overlayShareScore.node.active = true;
   }
 
   showResult(state: GameState, victory: boolean, note?: string): void {
@@ -1800,6 +1817,7 @@ export class GameView extends Component {
     if (this.overlayPrimary) this.overlayPrimary.node.active = true;
     if (this.overlayRetry) this.overlayRetry.node.active = true;
     if (this.overlaySelectBtn) this.overlaySelectBtn.node.active = true;
+    if (this.overlayShareScore) this.overlayShareScore.node.active = true;
 
     if (this.overlayExtra) {
       if (victory && !this.doubledUsed) {

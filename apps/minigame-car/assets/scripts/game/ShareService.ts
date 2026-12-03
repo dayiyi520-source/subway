@@ -4,18 +4,35 @@
  * - Browser preview: mock that resolves after a short delay.
  * - WeChat: wx.shareAppMessage (fire-and-forget; the platform gives no reliable
  *   success callback, so we resolve true once the call is accepted).
+ *
+ * Options may include a generated card image (`imageUrl`) and a `query` string
+ * that carries the challenge / friend-help payload back into the game.
  */
+
+export interface ShareOptions {
+  title: string;
+  imageUrl?: string;
+  query?: string;
+}
+
 export interface ShareService {
-  share(title: string): Promise<boolean>;
+  share(options: ShareOptions | string): Promise<boolean>;
+  onShareAppMessage?: (handler: () => ShareOptions) => void;
 }
 
 interface WxShareLike {
-  shareAppMessage?: (options: { title: string; imageUrl?: string }) => void;
-  showShareMenu?: (options: { withShareTicket: boolean }) => void;
+  shareAppMessage?: (options: {
+    title: string;
+    imageUrl?: string;
+    query?: string;
+  }) => void;
+  showShareMenu?: (options: { withShareTicket: boolean; menus?: string[] }) => void;
+  onShareAppMessage?: (handler: () => ShareOptions) => void;
 }
 
 class MockShareService implements ShareService {
-  share(title: string): Promise<boolean> {
+  share(options: ShareOptions | string): Promise<boolean> {
+    const title = typeof options === 'string' ? options : options.title;
     console.log(`[share] mock: ${title}`);
     return new Promise((resolve) => {
       setTimeout(() => resolve(true), 600);
@@ -34,13 +51,28 @@ class WxShareService implements ShareService {
     }
   }
 
-  share(title: string): Promise<boolean> {
+  share(options: ShareOptions | string): Promise<boolean> {
+    const opts: ShareOptions = typeof options === 'string' ? { title: options } : options;
     try {
       if (typeof this.wx.shareAppMessage !== 'function') return Promise.resolve(false);
-      this.wx.shareAppMessage({ title });
+      this.wx.shareAppMessage({
+        title: opts.title,
+        imageUrl: opts.imageUrl,
+        query: opts.query,
+      });
       return Promise.resolve(true);
     } catch {
       return Promise.resolve(false);
+    }
+  }
+
+  onShareAppMessage(handler: () => ShareOptions): void {
+    if (typeof this.wx.onShareAppMessage === 'function') {
+      try {
+        this.wx.onShareAppMessage(handler);
+      } catch {
+        // ignore
+      }
     }
   }
 }
@@ -51,4 +83,9 @@ export function createShareService(): ShareService {
     return new WxShareService(wx);
   }
   return new MockShareService();
+}
+
+/** Normalize a string or options object into ShareOptions. */
+export function asShareOptions(options: ShareOptions | string): ShareOptions {
+  return typeof options === 'string' ? { title: options } : options;
 }

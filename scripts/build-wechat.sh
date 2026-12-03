@@ -35,4 +35,8 @@ if [[ -f "$CONFIG" ]]; then
   echo "project.config.json appid -> $APPID"
 fi
 
+# Inject friend-leaderboard open-data context + game.json registration.
+cd "$ROOT"
+node scripts/inject-wechat-features.mjs
+
 echo "Done: apps/minigame-car/build/wechatgame"

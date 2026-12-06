@@ -17,7 +17,8 @@ apps/minigame-car/native/
 # local tooling / caches
 .pnpm-store/
 .workbuddy/
-canvas/
+# 仅忽略根目录的设计画板目录，不要误伤 apps/web/src/canvas（渲染层源码）
+/canvas/
 .ohmygame-install-pending
 
 .ohmygame/

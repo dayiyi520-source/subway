@@ -22,8 +22,8 @@ export interface ZoneMedalSpec {
 export const ZONE_MEDAL_SPECS = [
   {
     id: 'zone_1',
-    title: '平峰启航章',
-    difficultyLabel: '第一片区 · 1–20 关（入门/90s）',
+    title: '早高峰上岗章',
+    difficultyLabel: '第一片区 · 1–20 关（教学/60s）',
     startId: 1,
     endId: 20,
     accentHex: '#34D399',
@@ -31,7 +31,7 @@ export const ZONE_MEDAL_SPECS = [
   {
     id: 'zone_2',
     title: '医卫秩序章',
-    difficultyLabel: '第二片区 · 21–40 关（90s/75s）',
+    difficultyLabel: '第二片区 · 21–40 关（60s/55s）',
     startId: 21,
     endId: 40,
     accentHex: '#2DD4BF',
@@ -39,7 +39,7 @@ export const ZONE_MEDAL_SPECS = [
   {
     id: 'zone_3',
     title: '商贸突围章',
-    difficultyLabel: '第三片区 · 41–60 关（75s/60s）',
+    difficultyLabel: '第三片区 · 41–60 关（55s/50s）',
     startId: 41,
     endId: 60,
     accentHex: '#FBBF24',
@@ -165,10 +165,10 @@ export const CODEX_ENTRIES: CodexEntrySpec[] = [
   {
     key: 'pupil',
     rarity: 'rare',
-    title: '手拉手小学生',
-    rankLabel: 'A级 · 双人同行',
+    title: '手拉手小情侣',
+    rankLabel: 'A级 · 腻歪情侣',
     unlockHint: '双人同行 · 占用两座',
-    mechanicDesc: '戴小黄帽系红领巾的一对同学，点击队首时将手拉手一起上车（需车厢余 >= 2 座）。',
+    mechanicDesc: '早高峰门口腻腻歪歪手拉手的小情侣，点击队首必须一次上车俩人（需车厢余 ≥ 2 座）。',
     samplePassenger: {
       id: 'codex-pupil',
       destination: 'campus',
@@ -215,10 +215,10 @@ export const CODEX_ENTRIES: CodexEntrySpec[] = [
   {
     key: 'student',
     rarity: 'common',
-    title: '大背包学生',
+    title: '大背包考研党',
     rankLabel: 'B级 · 双座背包',
     unlockHint: '大背包 · 占用两座',
-    mechanicDesc: '背着鼓鼓囊囊的双肩大书包，上车后会占用 2 个车厢座位，但下车时仍算作 1 名同站乘客。',
+    mechanicDesc: '背着鼓鼓囊囊砖头书的双肩包，上车一人硬生生占 2 座，下车仍只算 1 名同站乘客。',
     samplePassenger: {
       id: 'codex-student',
       destination: 'campus',
@@ -231,10 +231,10 @@ export const CODEX_ENTRIES: CodexEntrySpec[] = [
   {
     key: 'cutter',
     rarity: 'common',
-    title: '秩序插队者',
-    rankLabel: '干扰 · 喊话管制',
-    unlockHint: '秩序干扰 · 需喊话管制',
-    mechanicDesc: '每隔数次上车会向前挤占 1 个身位；使用【司机喊话】可冻结全员插队者 4 回合。',
+    title: '墨镜插队熊孩子',
+    rankLabel: '干扰 · 挤队熊孩',
+    unlockHint: '乱挤插队 · 喊话定住',
+    mechanicDesc: '戴墨镜在闸机口乱挤的熊孩子，每隔几步往前拱 1 位；大叔拿起【司机喊话】能定住全员 4 回合！',
     samplePassenger: {
       id: 'codex-cutter',
       destination: 'nightmarket',
@@ -247,10 +247,10 @@ export const CODEX_ENTRIES: CodexEntrySpec[] = [
   {
     key: 'hogger',
     rarity: 'common',
-    title: '墨镜赖座者',
-    rankLabel: '!级 · 占座障碍',
+    title: '保温杯霸座大爷',
+    rankLabel: '!级 · 霸座大爷',
     unlockHint: '没有站牌 · 需请下车',
-    mechanicDesc: '没有目的地且无法参与三人下车消除，需用【请下车】或看广告加开清出车厢座位。',
+    mechanicDesc: '穿人字拖拿保温杯刷短视频的霸座大爷，压根不下车，必须用【请下车】或加开清走！',
     samplePassenger: {
       id: 'codex-hogger',
       destination: null,
@@ -262,10 +262,10 @@ export const CODEX_ENTRIES: CodexEntrySpec[] = [
   {
     key: 'commuter',
     rarity: 'common',
-    title: '早高峰上班族',
+    title: '早高峰打工人',
     rankLabel: '常规 · 都市通勤',
     unlockHint: '全线常客 · 按站牌候车',
-    mechanicDesc: '系领带的标准化通勤乘客，遵守规则有序排队，按头顶目的地凑齐三人下车。',
+    mechanicDesc: '黑眼圈挂在脸上拿冰美式的打工人，遵守规则麻木排队，按头顶站牌凑齐三人下车。',
     samplePassenger: {
       id: 'codex-commuter',
       destination: 'techpark',

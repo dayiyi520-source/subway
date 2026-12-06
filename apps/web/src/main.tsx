@@ -1,5 +1,7 @@
-import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
 import './index.css';
+import { CanvasApp } from './canvas/CanvasApp';
+import { createPlatformAdapter } from './platform/PlatformAdapter';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const platform = createPlatformAdapter('gameCanvas');
+const app = new CanvasApp(platform);
+app.start();

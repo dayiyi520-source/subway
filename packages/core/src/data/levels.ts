@@ -49,22 +49,20 @@ const COMMON_FLAVOR_PROFS: ProfessionId[] = [
 ];
 
 export function getTimerForLevel(levelId: number): number | null {
-  if (levelId <= 5) return null;
-  if (levelId <= 15) return 105;
-  if (levelId <= 30) return 90;
-  if (levelId <= 45) return 75;
-  if (levelId <= 60) return 60;
+  if (levelId <= 2) return null;
+  if (levelId <= 5) return 75;
+  if (levelId <= 30) return 60;
+  if (levelId <= 45) return 55;
+  if (levelId <= 60) return 50;
   if (levelId <= 75) return 45;
   return 30;
 }
 
 function getStarThresholds(timerSeconds: number | null): [number, number] | undefined {
   if (timerSeconds === null) return undefined;
-  if (timerSeconds >= 100) return [42, 20];
-  if (timerSeconds >= 85) return [36, 16];
   if (timerSeconds >= 70) return [30, 14];
   if (timerSeconds >= 55) return [24, 11];
-  if (timerSeconds >= 40) return [18, 8];
+  if (timerSeconds >= 45) return [18, 8];
   return [14, 6];
 }
 
@@ -325,13 +323,13 @@ function buildStructuredLevel(spec: ExtendedLevelSpec): LevelConfig {
     hasStudentBackpack: (spec.backpackStudentCount ?? 0) > 0,
     hasPupilPair: pupilPairsToInsert.length > 0,
     hasTroublemakers: spec.cutterCount > 0 || spec.hoggerCount > 0,
-    vipEligible: spec.id >= 16,
-    allowSimulatedAd: spec.id >= 4,
+    vipEligible: spec.id >= 15,
+    allowSimulatedAd: spec.id >= 3,
     tutorialTip: spec.tutorialTip,
     detourRule: spec.detourRule,
     skipStopRule: spec.skipStopRule,
     matchTimeBonus:
-      spec.matchTimeBonus ?? (spec.id >= 76 ? { baseSeconds: 2, comboSeconds: 3 } : undefined),
+      spec.matchTimeBonus ?? (spec.id >= 6 ? { baseSeconds: 2, comboSeconds: 3 } : undefined),
     starTimeThresholds: getStarThresholds(timerSeconds),
   };
 }
@@ -393,14 +391,14 @@ function buildStopTrios(stops: DestinationId[], totalTrios: number, seed: number
 export function createLevels(): LevelConfig[] {
   const levels: LevelConfig[] = [];
 
-  // ==================== LV 1–5: TUTORIAL (No timer, no auto-clear, pure core rules) ====================
+  // ==================== LV 1–2: FAST ONBOARDING (No timer, instant dopamine) ====================
   levels.push(
     {
       id: 1,
       name: `第 1 关 · ${STATION_NAMES_120[1]}`,
-      stageLabel: '新手教学 1/5',
-      subtitle: '点击队首乘客上车，凑齐 3 位同目的地乘客到站下车',
-      routeName: '1号线 · 教学',
+      stageLabel: '早高峰上岗 1/2',
+      subtitle: '站务大叔第一课：点队首上车，凑齐 3 个直接开闸放人！',
+      routeName: '1号线 · 岗前热身',
       routeStops: ['park'],
       timerSeconds: null,
       targetDelivered: 6,
@@ -414,42 +412,20 @@ export function createLevels(): LevelConfig[] {
       hasTroublemakers: false,
       vipEligible: false,
       allowSimulatedAd: false,
-      tutorialTip: '点击任意队列最前方的乘客上车！凑满 3 位【中央公园】乘客，列车后门就会打开下车。',
+      tutorialTip: '大叔拿起大喇叭：点任意队列最前面上车！凑满 3 个去【中央公园】的，直接开门喷射下车！',
     },
     {
       id: 2,
       name: `第 2 关 · ${STATION_NAMES_120[2]}`,
-      stageLabel: '新手教学 2/5',
-      subtitle: '观察两列队首，优先凑齐同一目的地',
-      routeName: '1号线 · 教学',
+      stageLabel: '早高峰上岗 2/2',
+      subtitle: '两列九人双站分流：别把 6 个座全塞杂了，优先凑同一站！',
+      routeName: '1号线 · 岗前热身',
       routeStops: ['park', 'beach'],
-      timerSeconds: null,
-      targetDelivered: 6,
-      lanes: [
-        [makeP('park', 'tourist'), makeP('beach', 'commuter'), makeP('park', 'runner')],
-        [makeP('beach', 'shopper'), makeP('park', 'elder'), makeP('beach', 'photographer')],
-      ],
-      props: { swap: 0, remove: 0, shout: 0, hint: 99 },
-      hasCourier: false,
-      hasNurse: false,
-      hasTroublemakers: false,
-      vipEligible: false,
-      allowSimulatedAd: false,
-      tutorialTip: '只有每列最前面的乘客能上车！观察后排乘客，避免车厢内站满杂乱目的地。',
-    },
-    {
-      id: 3,
-      name: `第 3 关 · ${STATION_NAMES_120[3]}`,
-      stageLabel: '新手教学 3/5',
-      subtitle: '车厢只有 6 个座位，提前规划上车顺序并试用【挤一挤】',
-      routeName: '1号线 · 教学',
-      routeStops: ['park', 'beach', 'campus'],
       timerSeconds: null,
       targetDelivered: 9,
       lanes: [
-        [makeP('park', 'commuter'), makeP('campus', 'coder'), makeP('beach', 'tourist')],
-        [makeP('beach', 'delivery'), makeP('park', 'runner'), makeP('campus', 'musician')],
-        [makeP('park', 'shopper'), makeP('beach', 'commuter'), makeP('campus', 'elder')],
+        [makeP('park', 'tourist'), makeP('beach', 'commuter'), makeP('park', 'runner'), makeP('park', 'delivery'), makeP('beach', 'coder')],
+        [makeP('park', 'shopper'), makeP('park', 'elder'), makeP('beach', 'photographer'), makeP('park', 'commuter')],
       ],
       props: { swap: 1, remove: 0, shout: 0, hint: 99 },
       hasCourier: false,
@@ -457,61 +433,16 @@ export function createLevels(): LevelConfig[] {
       hasTroublemakers: false,
       vipEligible: false,
       allowSimulatedAd: false,
-      tutorialTip: '如果 6 个座位坐满却凑不成 3 人组就会堵死！本关赠送【挤一挤】可交换两名候车乘客。',
-    },
-    {
-      id: 4,
-      name: `第 4 关 · ${STATION_NAMES_120[4]}`,
-      stageLabel: '新手教学 4/5',
-      subtitle: '三列多波次乘客进站，尝试用【请下车】腾空座位',
-      routeName: '1号线 · 教学',
-      routeStops: ['park', 'beach', 'campus'],
-      timerSeconds: null,
-      targetDelivered: 12,
-      lanes: [
-        [makeP('park', 'commuter'), makeP('beach', 'tourist'), makeP('park', 'delivery'), makeP('campus', 'coder')],
-        [makeP('park', 'elder'), makeP('campus', 'musician'), makeP('beach', 'runner'), makeP('park', 'photographer')],
-        [makeP('beach', 'shopper'), makeP('park', 'commuter'), makeP('campus', 'commuter'), makeP('park', 'tourist')],
-      ],
-      props: { swap: 1, remove: 1, shout: 0, hint: 99 },
-      hasCourier: false,
-      hasNurse: false,
-      hasTroublemakers: false,
-      vipEligible: false,
-      allowSimulatedAd: true,
-      tutorialTip: '如果不小心让错误乘客先上了车，可以点击【请下车】把他请回队列重新排队（无时间压力）。',
-    },
-    {
-      id: 5,
-      name: `第 5 关 · ${STATION_NAMES_120[5]}`,
-      stageLabel: '新手教学 5/5 · 毕业',
-      subtitle: '四列换乘站台毕业考核：不限时，独立规划四站路线',
-      routeName: '1号线 · 毕业',
-      routeStops: ['park', 'beach', 'campus', 'nightmarket'],
-      timerSeconds: null,
-      targetDelivered: 12,
-      lanes: [
-        [makeP('beach', 'tourist'), makeP('campus', 'coder'), makeP('nightmarket', 'musician')],
-        [makeP('campus', 'photographer'), makeP('park', 'elder'), makeP('beach', 'runner')],
-        [makeP('nightmarket', 'delivery'), makeP('park', 'shopper'), makeP('campus', 'commuter')],
-        [makeP('park', 'commuter'), makeP('nightmarket', 'tourist'), makeP('beach', 'delivery')],
-      ],
-      props: { swap: 2, remove: 1, shout: 0, hint: 5 },
-      hasCourier: false,
-      hasNurse: false,
-      hasTroublemakers: false,
-      vipEligible: false,
-      allowSimulatedAd: true,
-      tutorialTip: '教学最后一关：前 5 关均不限时且不触发自动上车，从第 6 关起将迎来正式计时调度！',
+      tutorialTip: '盯紧队首颜色！6 个座一旦塞满又凑不出 3 个同站就彻底堵死，毕业后下关立刻进早高峰计时！',
     }
   );
 
-  // ==================== LV 6–120: STAGED MECHANICS + EXACT TIMERS ====================
-  for (let id = 6; id <= TOTAL_LEVELS; id++) {
+  // ==================== LV 3–120: FRONT-LOADED FUN (70% OF MECHANICS IN LV 1–15) ====================
+  for (let id = 3; id <= TOTAL_LEVELS; id++) {
     const station = STATION_NAMES_120[id] ?? `第 ${id} 站`;
     const zoneIdx = Math.ceil(id / 20);
     const zoneNames = [
-      '老城慢生活线',
+      '老城早高峰线',
       '科教医卫环线',
       '商贸枢纽干线',
       '极速快线走廊',
@@ -520,13 +451,16 @@ export function createLevels(): LevelConfig[] {
     ];
     const stationName = station.endsWith('站') ? station.slice(0, -1) : station;
     const routeName = `${zoneIdx}号线 · ${stationName}`;
-    const isBoss = id % 20 === 0 || id % 10 === 0;
+    const isBoss = id % 20 === 0 || id % 10 === 0 || id === 15;
 
-    // 1. Progressive Crowd Size & Lanes (rebalanced for satisfying challenge from Lv 6 onward)
-    let totalTrios = 5; // 15
+    // 1. Progressive Crowd Size & Lanes
+    let totalTrios = 5;
     let laneCount: 3 | 4 = 4;
-    if (id <= 8) {
-      totalTrios = id === 6 ? 5 : 6; // 15 -> 18
+    if (id <= 4) {
+      totalTrios = id === 3 ? 4 : 5; // 12 -> 15
+      laneCount = 3;
+    } else if (id <= 7) {
+      totalTrios = id === 5 ? 5 : 6; // 15 -> 18
       laneCount = 3;
     } else if (id <= 15) {
       totalTrios = id <= 11 ? 7 : 8; // 21 -> 24
@@ -549,80 +483,82 @@ export function createLevels(): LevelConfig[] {
       totalTrios = id <= 114 ? 14 : 16; // 42 -> 48
     }
 
-    // 2. Stops selection (earlier 4-5 stops to sharpen planning)
+    // 2. Stops selection
     const stopCount = id <= 9 ? 3 : id <= 19 ? 4 : 5;
     let routeStops = pickRouteStops(id, stopCount);
 
-    // 3. Staggered Mechanics Unlocks (every 10-15 levels)
-    const courierUnlocked = id >= 11;
-    const backpackUnlocked = id >= 14;
-    const nurseUnlocked = id >= 21;
-    const pupilUnlocked = id >= 26;
-    const cutterUnlocked = id >= 31;
-    const inspectorUnlocked = id >= 36;
-    const hoggerUnlocked = id >= 41;
-    const umbrellaUnlocked = id >= 46;
-    const detourUnlocked = id >= 51;
-    const doctorUnlocked = id >= 56;
-    const skipStopUnlocked = id >= 61;
-    const peakSurgeUnlocked = id >= 81;
-    const frozenUnlocked = id >= 101;
+    // 3. Front-loaded Mechanics Unlocks (70% experienced by Lv 15)
+    const backpackUnlocked = id >= 5;
+    const cutterUnlocked = id >= 7;
+    const courierUnlocked = id >= 8;
+    const pupilUnlocked = id >= 9;
+    const hoggerUnlocked = id >= 12;
+    const nurseUnlocked = id >= 14;
+    const umbrellaUnlocked = id >= 15;
+    const inspectorUnlocked = id >= 18;
+    const doctorUnlocked = id >= 21;
+    const detourUnlocked = id >= 26;
+    const skipStopUnlocked = id >= 35;
+    const peakSurgeUnlocked = id >= 55;
+    const frozenUnlocked = id >= 80;
 
-    const courierCount = courierUnlocked ? Math.min(8, 3 + Math.floor((id - 11) / 16)) : 0;
+    const courierCount = courierUnlocked ? Math.min(8, 3 + Math.floor((id - 8) / 16)) : 0;
     const backpackStudentCount = backpackUnlocked
-      ? id === 14
-        ? 2
+      ? id === 5 || id === 10
+        ? id === 10 ? 1 : 2
         : id >= 45
           ? 3
           : 2
       : 0;
-    const nurseCount = nurseUnlocked ? Math.min(4, 2 + Math.floor((id - 21) / 25)) : 0;
+    const nurseCount = nurseUnlocked ? Math.min(4, 2 + Math.floor((id - 14) / 25)) : 0;
     const pupilPairCount = pupilUnlocked
-      ? id === 26
+      ? id === 9
         ? 1
-        : id >= 60 && id % 2 === 0
+        : id === 10 || (id >= 40 && id % 2 === 0)
           ? 2
           : 1
       : 0;
-    const inspectorCount = inspectorUnlocked && (id === 36 || id % 5 === 1) ? 1 : 0;
-    const doctorCount = doctorUnlocked && (id === 56 || id % 6 === 2) ? 1 : 0;
+    const inspectorCount = inspectorUnlocked && (id === 18 || id % 5 === 1) ? 1 : 0;
+    const doctorCount = doctorUnlocked && (id === 21 || id % 6 === 2) ? 1 : 0;
     const cutterCount = cutterUnlocked
-      ? id === 31
+      ? id === 7 || id === 10
         ? 1
-        : id % 3 === 0 || id >= 90
+        : id % 3 === 0 || id >= 70
           ? 2
           : 1
       : 0;
     const hoggerCount = hoggerUnlocked
-      ? id === 41
+      ? id === 12 || id === 15
         ? 1
-        : id >= 95 && isBoss
+        : id >= 80 && isBoss
           ? 2
           : id % 2 === 1
             ? 1
             : 2
       : 0;
     const umbrellaCount = umbrellaUnlocked
-      ? Math.min(5, 2 + Math.floor((id - 46) / 20))
+      ? id === 15
+        ? 2
+        : Math.min(5, 2 + Math.floor((id - 15) / 20))
       : 0;
     const frozenCount = frozenUnlocked
-      ? Math.min(4, 1 + Math.floor((id - 101) / 6))
+      ? Math.min(4, 1 + Math.floor((id - 80) / 8))
       : 0;
 
-    // 4. Optional Detour Rule (from Lv 51+)
+    // 4. Optional Detour Rule (from Lv 26+)
     let detourRule: ExtendedLevelSpec['detourRule'];
-    if (detourUnlocked && (id === 51 || id % 7 === 4 || (id >= 110 && isBoss))) {
+    if (detourUnlocked && (id === 26 || id % 7 === 4 || (id >= 100 && isBoss))) {
       routeStops = ['park', 'beach', 'campus', 'nightmarket'];
       detourRule = {
         triggerAtDelivered: Math.max(6, Math.floor((totalTrios * 3) / 3)),
         newRouteStops: ['beach', 'campus', 'nightmarket', 'techpark'],
-        message: '突发调度改道：前方跳停【公园】，新增直达【科技园】！',
+        message: '站务突发改道通知：前方甩站跳停【公园】，新增直达【科技园】！',
       };
     }
 
-    // 5. Optional Express Skip-Stop Rule (from Lv 61+, skip on detour levels to keep rules clean)
+    // 5. Optional Express Skip-Stop Rule (from Lv 35+, skip on detour levels)
     let skipStopRule: SkipStopRule | undefined;
-    if (skipStopUnlocked && !detourRule && (id === 61 || (id <= 80 && id % 2 === 1) || id % 4 === 1 || id === 120)) {
+    if (skipStopUnlocked && !detourRule && (id === 35 || (id <= 80 && id % 3 === 2) || id % 4 === 1 || id === 120)) {
       const targetSkip = routeStops[routeStops.length - 1];
       const secondSkip = routeStops[0];
       const openAt = Math.min(12, Math.max(6, Math.floor((totalTrios * 3) * 0.35 / 3) * 3));
@@ -631,9 +567,9 @@ export function createLevels(): LevelConfig[] {
           {
             minDelivered: 0,
             skippedStops: [targetSkip],
-            message: `快车跳站生效：当前暂不停靠【${targetSkip === 'park' ? '公园' : targetSkip === 'beach' ? '海滩' : targetSkip === 'campus' ? '大学城' : targetSkip === 'nightmarket' ? '夜市' : '科技园'}】`,
+            message: `早高峰大站快车：当前暂不停靠【${targetSkip === 'park' ? '公园' : targetSkip === 'beach' ? '海滩' : targetSkip === 'campus' ? '大学城' : targetSkip === 'nightmarket' ? '夜市' : '科技园'}】`,
           },
-          ...(id >= 70 && routeStops.length >= 4
+          ...(id >= 50 && routeStops.length >= 4
             ? [
                 {
                   minDelivered: openAt,
@@ -665,43 +601,53 @@ export function createLevels(): LevelConfig[] {
 
     // 7. Props budget matched to level hazards
     const props = {
-      swap: id <= 20 ? 2 : id <= 60 ? 3 : 4,
-      remove: hoggerUnlocked ? Math.max(2, hoggerCount + 1) : 1,
+      swap: id <= 15 ? 2 : id <= 60 ? 3 : 4,
+      remove: hoggerUnlocked ? Math.max(2, hoggerCount + 1) : id === 4 ? 2 : 1,
       shout: cutterUnlocked ? Math.max(2, cutterCount) : 0,
       hint: id <= 15 ? 3 : 4,
     };
 
     // Subtitle describing the highlight of the level
     const highlights: string[] = [];
-    if (id === 6) highlights.push('开启105秒计时与余≤6人自动上车');
-    else if (id === 11) highlights.push('快递员同列连送+5票根/+2秒');
-    else if (id === 14) highlights.push('新乘客：背包学生占用2个座位');
-    else if (id === 16) highlights.push('随机重要人物（VIP）系统解锁');
-    else if (id === 21) highlights.push('护士应急缓冲：停靠时间 +5 秒');
-    else if (id === 26) highlights.push('新乘客：小学生手拉手一起上车');
-    else if (id === 31) highlights.push('插队者出没，善用【司机喊话】');
-    else if (id === 36) highlights.push('传说督察登场：上车+4秒');
-    else if (id === 41) highlights.push('赖座者占座，需用【请下车】清障');
-    else if (id === 46) highlights.push('雨天打伞遮挡队列中后段站牌');
-    else if (id === 51) highlights.push('临时改道切换停靠车站');
-    else if (id === 56) highlights.push('孕妇乘客登场：临时加座 +1');
-    else if (id === 61) highlights.push('新机制：快车跳站区间运行');
-    else if (id === 76) highlights.push('30秒极限冲刺：三人下车+2s / 连消+3s');
-    else if (id === 81) highlights.push('新机制：高峰潮汐站外分波补员');
-    else if (id === 101) highlights.push('新机制：冻结车票需周围上车解冻');
+    if (id === 3) highlights.push('正式开启 75 秒倒计时 · 试用【挤一挤】');
+    else if (id === 4) highlights.push('乱上车堵死？用【请下车】救场');
+    else if (id === 5) highlights.push('新阻碍：考研大背包一人强占 2 座');
+    else if (id === 6) highlights.push('60 秒早高峰！消 3 人 +2s / 连消 +3s');
+    else if (id === 7) highlights.push('熊孩子乱挤插队！大叔快拿【司机喊话】定住他');
+    else if (id === 8) highlights.push('金牌快递小哥同列连送 +5票根/+2s');
+    else if (id === 9) highlights.push('手拉手小情侣登场：必须一次留够 2 个空座');
+    else if (id === 10) highlights.push('早高峰小高潮：双对情侣+熊孩子，留心车厢余座！');
+    else if (id === 12) highlights.push('霸座者占座不消！快点【广播驱逐】请走');
+    else if (id === 14) highlights.push('急诊白衣护士：车厢紧迫时自动 +5 秒');
+    else if (id === 15) highlights.push('枢纽小 Boss：雨天打伞盲盒 + 大人物 VIP 变站');
+    else if (id === 18) highlights.push('站务督察拿大喇叭上车：立刻 +4 秒');
+    else if (id === 21) highlights.push('准妈妈优先照顾：危急时刻临时 +1 座');
+    else if (id === 26) highlights.push('临时突发改道：甩掉旧站换新终点');
+    else if (id === 35) highlights.push('大站快车跳站：先送当前开放站点');
+    else if (id === 55) highlights.push('早高峰大客流潮汐：站外分波狂涌补员');
+    else if (id === 76) highlights.push('30 秒地狱冲刺：疯狂连消续命 +2s/+3s');
+    else if (id === 80) highlights.push('寒霜冻票乘客：靠隔壁排上车捂热解冻');
     else {
       if (skipStopRule) highlights.push('快车跳站');
       if (peakSurgeUnlocked) highlights.push('高峰潮汐');
       if (frozenCount > 0) highlights.push('冻结车票');
       if (detourRule) highlights.push('临时改道');
-      if (hoggerCount > 0) highlights.push('赖座整治');
-      else if (cutterCount > 0) highlights.push('防插队');
-      if (backpackStudentCount > 0 && highlights.length < 2) highlights.push('背包占2座');
-      if (pupilPairCount > 0 && highlights.length < 2) highlights.push('手拉手');
+      if (hoggerCount > 0) highlights.push('专治霸座大爷');
+      else if (cutterCount > 0) highlights.push('专治插队熊孩');
+      if (backpackStudentCount > 0 && highlights.length < 2) highlights.push('大背包占2座');
+      if (pupilPairCount > 0 && highlights.length < 2) highlights.push('手拉手情侣');
       if (highlights.length === 0) {
         highlights.push(`${totalTrios * 3} 名乘客 · ${zoneNames[zoneIdx - 1]}`);
       }
     }
+
+    const tipMap: Record<number, string> = {
+      3: '第 3 关正式开启早高峰倒计时（75 秒），卡住时用【挤一挤】调换站台两人位置，剩 ≤6 人还会自动清场！',
+      6: '第 6 关起进入 60 秒紧凑节奏：每次凑齐三人下车立刻 +2 秒，触发连消再 +3 秒，越快越赚时间！',
+      7: '遇到戴墨镜往前硬挤的熊孩子别慌，点底部【司机喊话】拿大喇叭定住全员插队者 4 回合！',
+      12: '穿人字拖拿保温杯的大爷没有目的地，上了车就赖着不走！快点【请下车】把他请下车厢！',
+      15: '第 15 关迎来雨天打伞盲盒，同时解锁随机大人物 VIP（候车会偷偷改站牌，千万别落站台）！',
+    };
 
     levels.push(
       buildStructuredLevel({
@@ -724,14 +670,11 @@ export function createLevels(): LevelConfig[] {
         umbrellaCount,
         frozenCount,
         usePeakSurge: peakSurgeUnlocked,
-        initialPlatformCap: peakSurgeUnlocked ? (id >= 105 ? 20 : 18) : undefined,
+        initialPlatformCap: peakSurgeUnlocked ? (id >= 100 ? 20 : 18) : undefined,
         props,
         detourRule,
         skipStopRule,
-        tutorialTip:
-          id === 6
-            ? '第 6 关起启用 105 秒停靠计时，且当车内+站台总剩余 ≤6 人并可清空时，将自动按序接驳上车！'
-            : undefined,
+        tutorialTip: tipMap[id],
       })
     );
   }

@@ -8,21 +8,13 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace=apps/web",
-    "build": "npm run build --workspace=apps/web",
+    "build": "npm run build --workspace=apps/web && (rm -rf dist && cp -r apps/web/dist dist || true)",
     "lint": "npm run lint --workspace=apps/web",
-    "test:core": "node --import tsx --test packages/core/test/engine.test.ts",
+    "test:core": "node --import tsx --test packages/core/test/engine.test.ts packages/core/test/gamecore.test.ts",
     "demo:core": "node --import tsx packages/core/examples/play.ts",
-    "sync:core": "node scripts/sync-core.mjs apps/minigame-car/assets/scripts/core",
-    "lint:minigame": "tsc -p apps/minigame-car/tsconfig.check.json",
-    "export:sprites": "npm run export:sprites --workspace=apps/web",
-    "slice:ui": "python3 scripts/slice-ui.py",
     "gen:sfx": "python3 scripts/generate-sfx.py",
-    "convert:sfx": "bash scripts/convert-audio.sh",
-    "check:layout": "node --import tsx scripts/check-achievements-layout.ts",
-    "check:wechat": "node --import tsx scripts/check-wechat-features.ts",
-    "check": "npm run lint:minigame && npm run test:core && npm run check:layout && npm run check:levels && npm run check:wechat",
-    "check:levels": "node --import tsx scripts/check-levels-solvable.ts",
-    "build:wechat": "bash scripts/build-wechat.sh"
+    "check": "npm run test:core && npm run check:levels && npm run lint",
+    "check:levels": "node --import tsx scripts/check-levels-solvable.ts"
   },
   "devDependencies": {
     "tsx": "^4.21.0",

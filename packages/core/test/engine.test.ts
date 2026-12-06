@@ -307,3 +307,111 @@ test('pregnant passenger adds one temporary seat and no time', () => {
   assert.equal(state.maxSeats, 7);
   assert.ok(state.timeLeft !== null && Math.abs(state.timeLeft - 60) < 0.001);
 });
+
+test('revive from seat-full deadlock unclogs seats, preserves parity, and allows immediate boarding', () => {
+  const lv = level({
+    id: 10,
+    timerSeconds: 60,
+    routeStops: ['park', 'beach', 'campus'],
+    targetDelivered: 9,
+    lanes: [
+      [p('park'), p('park')],
+      [p('park')],
+      [p('beach'), p('beach')],
+      [p('beach')],
+      [p('campus'), p('campus')],
+      [p('campus')],
+    ],
+  });
+  let { state } = createGame(lv, { promoteVip: false });
+  // Fill all 6 seats without forming a trio: 2 park, 2 beach, 2 campus -> deadlock
+  ({ state } = board(state, 0));
+  ({ state } = board(state, 0));
+  ({ state } = board(state, 2));
+  ({ state } = board(state, 2));
+  ({ state } = board(state, 4));
+  ({ state } = board(state, 4));
+  assert.equal(state.status, 'lost');
+
+  const revived = reduce(state, { type: 'revive', seconds: 15 });
+  assert.equal(revived.state.status, 'playing');
+  assert.equal(revived.state.reviveUsed, true);
+  assert.ok(revived.state.maxSeats - getUsedSeats(revived.state.seats) >= 2);
+  assert.ok(revived.events.some((e) => e.type === 'revived' && e.clearedCount >= 2));
+  assert.ok(revived.state.timeLeft !== null && revived.state.timeLeft >= 75);
+
+  // Returned passengers preserve trio parity (9 total across seats + lanes)
+  const totalWaitingAndSeated =
+    revived.state.seats.length + revived.state.lanes.flat().length;
+  assert.equal(totalWaitingAndSeated, 9);
+
+  // Immediately playable
+  const boardableLane = revived.state.lanes.findIndex((_, idx) => canBoardLane(revived.state, idx));
+  assert.ok(boardableLane >= 0);
+  const next = board(revived.state, boardableLane);
+  assert.ok(!next.events.some((e) => e.type === 'rejected'));
+});
+
+test('revive kicks seat hogger permanently and clears enough space for a hand-in-hand pair', () => {
+  const pairA = p('park', { pairId: 'p1', profession: 'pupil' });
+  const pairB = p('park', { pairId: 'p1', profession: 'pupil' });
+  const lv = level({
+    id: 12,
+    timerSeconds: 60,
+    routeStops: ['park', 'beach', 'campus'],
+    targetDelivered: 9,
+    lanes: [
+      [p(null, { role: 'hogger' }), pairA, pairB],
+      [p('park')],
+      [p('beach')],
+      [p('beach')],
+      [p('campus')],
+      [p('campus')],
+    ],
+  });
+  let { state } = createGame(lv, { promoteVip: false });
+  ({ state } = board(state, 0)); // hogger boards
+  ({ state } = board(state, 1));
+  ({ state } = board(state, 2));
+  ({ state } = board(state, 3));
+  ({ state } = board(state, 4));
+  ({ state } = board(state, 5));
+  assert.equal(state.status, 'lost');
+
+  const revived = reduce(state, { type: 'revive', seconds: 15 });
+  assert.equal(revived.state.status, 'playing');
+  assert.ok(!revived.state.seats.some((x) => x.role === 'hogger'));
+  assert.ok(revived.state.maxSeats - getUsedSeats(revived.state.seats) >= 2);
+  // Hand-in-hand pair on lane 0 can now board immediately
+  assert.equal(canBoardLane(revived.state, 0), true);
+});
+
+test('Lv1-15 fast onboarding and front-loaded mechanics curve match spec', () => {
+  const levels = createLevels();
+  const byId = (id: number) => levels.find((l) => l.id === id)!;
+
+  assert.equal(byId(1).timerSeconds, null);
+  assert.equal(byId(1).targetDelivered, 6);
+  assert.equal(byId(2).timerSeconds, null);
+  assert.equal(byId(2).targetDelivered, 9);
+
+  assert.equal(byId(3).timerSeconds, 75);
+  assert.ok(byId(3).props.swap >= 1);
+  assert.ok(byId(5).lanes.flat().some((x) => x.seatCost === 2));
+
+  assert.equal(byId(6).timerSeconds, 60);
+  assert.deepEqual(byId(6).matchTimeBonus, { baseSeconds: 2, comboSeconds: 3 });
+
+  assert.ok(byId(7).lanes.flat().some((x) => x.role === 'cutter'));
+  assert.ok(byId(7).props.shout >= 1);
+
+  assert.ok(byId(9).lanes.flat().some((x) => Boolean(x.pairId)));
+  assert.ok(byId(10).lanes.flat().some((x) => Boolean(x.pairId)));
+
+  assert.ok(byId(12).lanes.flat().some((x) => x.role === 'hogger'));
+  assert.ok(byId(12).props.remove >= 2);
+
+  assert.ok(byId(15).lanes.flat().some((x) => Boolean(x.umbrellaHidden)));
+  assert.equal(byId(15).vipEligible, true);
+});
+

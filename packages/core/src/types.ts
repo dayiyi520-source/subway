@@ -58,9 +58,16 @@ export type GameScreenState =
   | 'GAME_OVER'
   | 'ENDLESS_OVER';
 
+export type PassengerSubclassType =
+  | 'standard'
+  | 'thermos_uncle'
+  | 'sunglasses_kid'
+  | 'lovey_dovey_couple'
+  | 'seat_hogger';
+
 export interface Passenger {
   id: string;
-  destination: DestinationId | null; // null only for 'hogger' (赖座者)
+  destination: DestinationId | null; // null only for 'hogger' (霸座者)
   profession: ProfessionId;
   role: SpecialRole;
   seatCost?: 1 | 2; // 背包学生占用 2 个车厢座位，其余默认 1
@@ -70,6 +77,9 @@ export interface Passenger {
   isVip?: boolean; // 重要人物：在站台时定期变换目的地，上车后锁定，必须上车否则失败
   vipShiftSeconds?: number; // 距离下次目的地变换的秒数
   frozenClicksLeft?: number; // 冻结车票：需其他乘客上车 N 次后解冻才可上车
+  subclassType?: PassengerSubclassType; // 乘客子类：'thermos_uncle' | 'sunglasses_kid' | 'lovey_dovey_couple' | 'seat_hogger'
+  moveSpeed?: number; // 移动速度倍率 (大爷 0.6x 慢踱, 熊孩子 1.6x 冲刺, 情侣 1.0x 同步)
+  moveTrait?: string; // 移动特性描述
 }
 
 export interface PropCounts {
@@ -107,7 +117,7 @@ export interface LevelConfig {
   subtitle: string;
   routeName: string;
   routeStops: DestinationId[];
-  timerSeconds: number | null; // null = no timer (tutorial levels 1-5)
+  timerSeconds: number | null; // null = no timer (tutorial levels 1-2)
   targetDelivered: number;
   lanes: Passenger[][]; // lanes[laneIdx][0] is the front-most passenger
   surgePool?: Passenger[]; // 高峰潮汐：站外候车波次，随着站台空位动态补入队尾
@@ -118,7 +128,7 @@ export interface LevelConfig {
   hasStudentBackpack?: boolean;
   hasPupilPair?: boolean;
   hasTroublemakers: boolean;
-  vipEligible?: boolean; // 第 16 关起进入随机 VIP 概率池
+  vipEligible?: boolean; // 第 15 关起进入随机 VIP 概率池
   allowSimulatedAd: boolean;
   tutorialTip?: string;
   detourRule?: DetourRule;
@@ -173,6 +183,8 @@ export interface DailyTaskState {
   milestone15Claimed?: boolean;
 }
 
+export type BroadcastDialect = 'mandarin' | 'cantonese' | 'sichuan' | 'dongbei';
+
 export interface SaveData {
   unlockedLevel: number;
   stars: Record<number, number>;
@@ -184,6 +196,7 @@ export interface SaveData {
   totalDelivered: number;
   codexStats: Partial<Record<CodexRoleKey, number>>;
   muted: boolean;
+  dialect?: BroadcastDialect;
   vipMissedStreak: number; // 连续未触发重要人物的关卡次数（>5关升至50%，>10关下关100%必出）
   playerName?: string;
   lastCheckInDate?: string;

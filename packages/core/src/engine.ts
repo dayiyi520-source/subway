@@ -127,6 +127,7 @@ export type GameEvent =
       prop: 'swap' | 'remove' | 'shout' | 'hint';
       recommendation?: HintRecommendation;
     }
+  | { type: 'revived'; clearedCount: number; message: string }
   | { type: 'victory'; stars: number; tickets: number }
   | { type: 'failed'; reason: string };
 
@@ -193,7 +194,7 @@ export interface VipPromotionResult {
 }
 
 /**
- * Random VIP roll, performed once when a level starts (Lv16+ only).
+ * Random VIP roll, performed once when a level starts (Lv15+ only).
  * 3% base / 50% after 7 missed levels / 100% after 12 missed levels.
  */
 export function maybePromoteVip(
@@ -201,7 +202,7 @@ export function maybePromoteVip(
   lanes: Passenger[][],
   options: { rng: () => number; vipMissedStreak: number; dropStops?: DestinationId[] }
 ): VipPromotionResult {
-  if (!level.vipEligible || level.id < 16) {
+  if (!level.vipEligible || level.id < 15) {
     return { lanes, promoted: false, vipMissedStreak: options.vipMissedStreak, message: null };
   }
   const missed = options.vipMissedStreak;
@@ -253,7 +254,7 @@ export function maybePromoteVip(
     lanes: next,
     promoted: true,
     vipMissedStreak: 0,
-    message: `★ 本趟迎重要人物（触发率 ${Math.round(chance * 100)}%）：上车前会变站，必须接上车！`,
+    message: `站台警报！大人物微服视察（触发率 ${Math.round(chance * 100)}%）：上车前会乱改站牌，千万别落下了！`,
   };
 }
 
@@ -479,7 +480,7 @@ function resolveMatches(state: GameState, events: GameEvent[]): void {
       events.push({
         type: 'bonus',
         kind: 'profession',
-        message: `礼让/准点乘车！额外 +${professionTickets} 票根`,
+        message: `早高峰难得这么配合！额外 +${professionTickets} 票根`,
         tickets: professionTickets,
       });
     }
@@ -520,7 +521,7 @@ function resolveMatches(state: GameState, events: GameEvent[]): void {
     // Victory.
     if (state.delivered >= state.level.targetDelivered) {
       if (anyVipWaiting(state)) {
-        fail(state, '虽已达送客人数，但重要人物还在站台！', events);
+        fail(state, '人都送够了，可大人物还在站台干瞪眼呢！', events);
         return;
       }
       const stars = computeStars(state);
@@ -554,7 +555,7 @@ function checkBuffersAndDeadlock(state: GameState, events: GameEvent[]): void {
     events.push({
       type: 'bonus',
       kind: 'nurse',
-      message: '护士应急缓冲：停靠时间 +5 秒！',
+      message: '救护小姐姐急诊救场：停靠时间 +5 秒！',
       seconds: 5,
     });
   }
@@ -569,12 +570,12 @@ function checkBuffersAndDeadlock(state: GameState, events: GameEvent[]): void {
     events.push({
       type: 'bonus',
       kind: 'doctor',
-      message: '孕妇乘客：临时加座 +1！',
+      message: '大家往里挤一挤照顾准妈妈：临时加座 +1！',
     });
   }
 
   if (getUsedSeats(state.seats) >= state.maxSeats) {
-    fail(state, '车厢座位已满，且无法凑齐当前可停靠站点的三人组！', events);
+    fail(state, '车厢座位已满，彻底堵死！大喇叭喊破喉咙也凑不齐三人组了！', events);
   }
 }
 
@@ -583,14 +584,14 @@ function checkBuffersAndDeadlock(state: GameState, events: GameEvent[]): void {
 /* -------------------------------------------------------------------------- */
 
 function board(state: GameState, laneIdx: number): GameResult {
-  if (state.status !== 'playing') return reject(state, '本局已结束');
+  if (state.status !== 'playing') return reject(state, '本趟已经收班了');
 
   const lane = state.lanes[laneIdx];
-  if (!lane || lane.length === 0) return reject(state, '这一列已经没有人了');
+  if (!lane || lane.length === 0) return reject(state, '这排早就走空了，别点空气！');
 
   const first = lane[0];
   if ((first.frozenClicksLeft ?? 0) > 0) {
-    return reject(state, '该乘客的车票被冻结了，先安排其他队列上车解冻');
+    return reject(state, '这位车票冻得梆硬，先叫隔壁排上车帮他捂热！');
   }
 
   const second = lane[1];
@@ -607,10 +608,10 @@ function board(state: GameState, laneIdx: number): GameResult {
     return reject(
       state,
       isPair
-        ? '车厢空位不足 2 座，小学生手拉手暂时无法上车！'
+        ? '后面别挤了！小情侣手拉手死活不撒手，得留够 2 个空座！'
         : boardingCost === 2
-          ? '大背包学生占 2 座，当前车厢剩余座位不足！'
-          : '车厢空位已满！'
+          ? '那位背双肩大包的往里缩缩！占 2 个座，当前空位不够！'
+          : '车厢早满了！往里走走——后面别往上挤了！'
     );
   }
 
@@ -741,7 +742,7 @@ function board(state: GameState, laneIdx: number): GameResult {
     events.push({
       type: 'bonus',
       kind: 'courier',
-      message: '快递员同列连送！+5 票根 +2 秒',
+      message: '快递小哥一路风驰电掣连送！+5 票根 +2 秒',
       tickets: 5,
       seconds: 2,
     });
@@ -755,7 +756,7 @@ function board(state: GameState, laneIdx: number): GameResult {
     events.push({
       type: 'bonus',
       kind: 'inspector',
-      message: '★ 传说调度督察上车督导！停靠时间 +4 秒',
+      message: '调度督察拎大喇叭上车镇场！停靠时间 +4 秒',
       seconds: 4,
     });
   }
@@ -770,7 +771,7 @@ function board(state: GameState, laneIdx: number): GameResult {
 
 function swapPassengers(state: GameState, from: SlotRef, to: SlotRef): GameResult {
   if (state.status !== 'playing') return reject(state, '本局已结束');
-  if (state.propsLeft.swap <= 0) return reject(state, '【挤一挤】道具已用完');
+  if (state.propsLeft.swap <= 0) return reject(state, '【挤一挤】用光了，站台挤不动啦！');
   const a = state.lanes[from?.lane]?.[from?.pos];
   const b = state.lanes[to?.lane]?.[to?.pos];
   if (!a || !b) return reject(state, '请选择两位候车乘客');
@@ -794,10 +795,10 @@ function swapPassengers(state: GameState, from: SlotRef, to: SlotRef): GameResul
 }
 
 function removeSeat(state: GameState, seatIndex: number): GameResult {
-  if (state.status !== 'playing') return reject(state, '本局已结束');
-  if (state.propsLeft.remove <= 0) return reject(state, '【请下车】道具已用完');
+  if (state.status !== 'playing') return reject(state, '本趟已经收班了');
+  if (state.propsLeft.remove <= 0) return reject(state, '【请下车】用光了，大叔嗓子喊哑了！');
   const target = state.seats[seatIndex];
-  if (!target) return reject(state, '请选择车厢内的一位乘客');
+  if (!target) return reject(state, '先点一位赖在车厢里的乘客！');
 
   const s: GameState = {
     ...state,
@@ -814,8 +815,8 @@ function removeSeat(state: GameState, seatIndex: number): GameResult {
 }
 
 function shout(state: GameState): GameResult {
-  if (state.status !== 'playing') return reject(state, '本局已结束');
-  if (state.propsLeft.shout <= 0) return reject(state, '【司机喊话】道具已用完');
+  if (state.status !== 'playing') return reject(state, '本趟已经收班了');
+  if (state.propsLeft.shout <= 0) return reject(state, '【司机喊话】用光了，大喇叭没电啦！');
   const s: GameState = {
     ...state,
     frozenSteps: SHOUT_FREEZE_STEPS,
@@ -862,7 +863,7 @@ function tick(state: GameState, dt: number): GameResult {
     s = { ...s, timeLeft: nextTime };
     if (nextTime <= 0) {
       s.timeLeft = 0;
-      fail(s, '停靠倒计时结束，地铁必须准点发车！', events);
+      fail(s, '「嘀——车门关闭！」早高峰到点准时发车，这趟没挤上去！', events);
       return { state: s, events };
     }
   }
@@ -935,17 +936,81 @@ function tick(state: GameState, dt: number): GameResult {
 /* Revive (rewarded ad)                                                       */
 /* -------------------------------------------------------------------------- */
 
+function pickReviveEvictIndex(state: GameState): number {
+  // Always kick a hogger first so wasted deadweight disappears permanently.
+  const hoggerIdx = state.seats.findIndex((p) => p.role === 'hogger');
+  if (hoggerIdx >= 0) return hoggerIdx;
+
+  // Otherwise return the least-matchable normal passenger back to the shortest lane.
+  const skippedSet = new Set(state.skippedStops);
+  const openSet = new Set(state.routeStops.filter((stop) => !skippedSet.has(stop)));
+  let bestIdx = state.seats.length - 1;
+  let lowestScore = Number.POSITIVE_INFINITY;
+
+  for (let i = state.seats.length - 1; i >= 0; i--) {
+    const p = state.seats[i];
+    const sameCount = state.seats.filter(
+      (x) => x.role !== 'hogger' && x.destination === p.destination
+    ).length;
+    const isOpen = p.destination !== null && openSet.has(p.destination) ? 10 : 0;
+    const vipBonus = p.isVip ? 3 : 0;
+    const score = sameCount + isOpen + vipBonus;
+    if (score < lowestScore) {
+      lowestScore = score;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 function revive(state: GameState, seconds: number): GameResult {
   if (state.status !== 'lost') return reject(state, '当前无需复活');
+
   const s: GameState = {
     ...state,
     status: 'playing',
     failReason: null,
     reviveUsed: true,
     combo: 0,
-    timeLeft: seconds,
+    timeLeft: state.timeLeft !== null ? Math.max(seconds, state.timeLeft + seconds) : null,
+    seats: state.seats.map(clonePassenger),
+    lanes: cloneLanes(state.lanes),
+    surgePool: state.surgePool.map(clonePassenger),
+    propsLeft: { ...state.propsLeft },
+    routeStops: [...state.routeStops],
+    skippedStops: [...state.skippedStops],
   };
-  return { state: s, events: [] };
+
+  let clearedCount = 0;
+  // Bonus kick: if a hogger is hogging a seat even on timeout, clear them immediately.
+  const firstHogger = s.seats.findIndex((p) => p.role === 'hogger');
+  if (firstHogger >= 0) {
+    s.seats.splice(firstHogger, 1);
+    clearedCount += 1;
+  }
+
+  // Ensure at least 2 free seat units AND at least one immediately boardable lane so
+  // reviving from a seat-full deadlock never softlocks back into an unplayable carriage.
+  const hasWaiting = s.lanes.some((col) => col.length > 0);
+  while (s.seats.length > 0) {
+    const freeUnits = s.maxSeats - getUsedSeats(s.seats);
+    const canBoardAny = !hasWaiting || s.lanes.some((_, idx) => canBoardLane(s, idx));
+    if (freeUnits >= 2 && (canBoardAny || clearedCount >= 2)) break;
+
+    const evictIdx = pickReviveEvictIndex(s);
+    const [removed] = s.seats.splice(evictIdx, 1);
+    if (removed && removed.role !== 'hogger') {
+      s.lanes[shortestLaneIndex(s.lanes)].push({ ...removed, umbrellaHidden: false });
+    }
+    clearedCount += 1;
+  }
+
+  const message =
+    clearedCount > 0
+      ? `站务大叔紧急疏通车厢！清出 ${clearedCount} 人并加时 +${seconds} 秒，快往上塞！`
+      : `站务大叔吹哨延停！加时 +${seconds} 秒，抓紧调度！`;
+
+  return { state: s, events: [{ type: 'revived', clearedCount, message }] };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -977,9 +1042,9 @@ export function reduce(state: GameState, action: GameAction): GameResult {
 /* Read-only helpers for the presentation layer                               */
 /* -------------------------------------------------------------------------- */
 
-/** Auto-clear sequence for the last 6 passengers (Lv6+). Returns null when unavailable. */
+/** Auto-clear sequence for the last 6 passengers (Lv3+). Returns null when unavailable. */
 export function getAutoClearPlan(state: GameState): number[] | null {
-  if (state.status !== 'playing' || state.level.id <= 5) return null;
+  if (state.status !== 'playing' || state.level.id <= 2) return null;
   return findAutoClearSequence(
     state.seats,
     state.lanes,

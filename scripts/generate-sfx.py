@@ -7,7 +7,7 @@ Pure standard-library (no numpy) so anyone can regenerate the assets:
 Why WAV: no mp3 encoder in the toolchain, WAV works in Cocos Creator and in
 WeChat's InnerAudioContext, and these clips total ~100KB.
 
-Output: apps/minigame-car/assets/resources/audio/*.wav
+Output: apps/web/public/audio/*.wav
 """
 import math
 import os
@@ -16,7 +16,7 @@ from array import array
 
 SR = 22050
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT_DIR = os.path.join(ROOT, "apps/minigame-car/assets/resources/audio")
+OUT_DIR = os.path.join(ROOT, "apps/web/public/audio")
 TAU = 2.0 * math.pi
 
 
@@ -82,7 +82,7 @@ def save(name: str, samples) -> None:
         fh.setsampwidth(2)
         fh.setframerate(SR)
         fh.writeframes(data.tobytes())
-    print(f"{name:9s} {len(data) * 2 / 1024:6.1f} KB")
+    print(f"{name:12s} {len(data) * 2 / 1024:6.1f} KB")
 
 
 def main() -> None:
@@ -91,13 +91,15 @@ def main() -> None:
     # 上车：短促上扬的双音
     save("board", seq(tone(880, 0.05, "square", 0.18, 26), tone(1180, 0.04, "square", 0.14, 30)))
 
-    # 三人下车：C-E-G 琶音
+    # 三人下车：刷卡滴声 + C-E-G 喷射琶音
     save(
         "alight",
         seq(
-            tone(523, 0.07, "triangle", 0.24, 14),
-            tone(659, 0.07, "triangle", 0.24, 14),
-            tone(784, 0.12, "triangle", 0.26, 11),
+            tone(2093, 0.045, "sine", 0.22, 24),
+            tone(523, 0.065, "triangle", 0.24, 14),
+            tone(659, 0.065, "triangle", 0.24, 14),
+            tone(784, 0.11, "triangle", 0.26, 11),
+            tone(1568, 0.08, "sine", 0.18, 16),
         ),
     )
 
@@ -107,7 +109,8 @@ def main() -> None:
         seq(
             tone(659, 0.05, "square", 0.2, 22),
             tone(880, 0.05, "square", 0.2, 22),
-            tone(1047, 0.1, "square", 0.22, 16),
+            tone(1047, 0.08, "square", 0.22, 16),
+            tone(1319, 0.12, "triangle", 0.24, 12),
         ),
     )
 
@@ -143,6 +146,48 @@ def main() -> None:
 
     # 潮汐：低频上扫
     save("surge", glide(150, 320, 0.26, "triangle", 0.2, 8))
+
+    # 请出霸座大爷：滑稽踢走 + 清爽升音
+    save(
+        "hogger_evict",
+        seq(
+            glide(240, 110, 0.09, "saw", 0.22, 14),
+            tone(659, 0.06, "square", 0.18, 22),
+            tone(988, 0.11, "triangle", 0.22, 14),
+        ),
+    )
+
+    # 司机喊话：大喇叭升降双音
+    save(
+        "shout",
+        seq(
+            glide(720, 980, 0.08, "saw", 0.2, 16),
+            glide(980, 720, 0.1, "saw", 0.2, 14),
+        ),
+    )
+
+    # VIP 警报/上车
+    save("vip", seq(tone(659, 0.07, "square", 0.18, 18), tone(988, 0.12, "square", 0.2, 12)))
+
+    # 进站
+    save(
+        "arrive",
+        seq(
+            glide(240, 100, 0.24, "triangle", 0.18, 9),
+            tone(659, 0.08, "sine", 0.18, 18),
+            tone(880, 0.12, "sine", 0.2, 14),
+        ),
+    )
+
+    # 发车
+    save(
+        "depart",
+        seq(
+            tone(988, 0.055, "square", 0.16, 22),
+            tone(988, 0.055, "square", 0.16, 22),
+            glide(130, 340, 0.3, "triangle", 0.2, 8),
+        ),
+    )
 
 
 if __name__ == "__main__":

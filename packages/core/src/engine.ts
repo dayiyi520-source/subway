@@ -982,20 +982,21 @@ function revive(state: GameState, seconds: number): GameResult {
   };
 
   let clearedCount = 0;
-  // Bonus kick: if a hogger is hogging a seat even on timeout, clear them immediately.
-  const firstHogger = s.seats.findIndex((p) => p.role === 'hogger');
-  if (firstHogger >= 0) {
-    s.seats.splice(firstHogger, 1);
-    clearedCount += 1;
+  // Kick ALL seated hoggers permanently on revive so deadweight never lingers.
+  for (let i = s.seats.length - 1; i >= 0; i--) {
+    if (s.seats[i].role === 'hogger') {
+      s.seats.splice(i, 1);
+      clearedCount += 1;
+    }
   }
 
-  // Ensure at least 2 free seat units AND at least one immediately boardable lane so
-  // reviving from a seat-full deadlock never softlocks back into an unplayable carriage.
+  // Ensure at least 3 free seat units AND at least one immediately boardable lane so
+  // reviving from a seat-full deadlock guarantees ample room for an instant comeback.
   const hasWaiting = s.lanes.some((col) => col.length > 0);
   while (s.seats.length > 0) {
     const freeUnits = s.maxSeats - getUsedSeats(s.seats);
     const canBoardAny = !hasWaiting || s.lanes.some((_, idx) => canBoardLane(s, idx));
-    if (freeUnits >= 2 && (canBoardAny || clearedCount >= 2)) break;
+    if (freeUnits >= 3 && canBoardAny) break;
 
     const evictIdx = pickReviveEvictIndex(s);
     const [removed] = s.seats.splice(evictIdx, 1);
@@ -1007,7 +1008,7 @@ function revive(state: GameState, seconds: number): GameResult {
 
   const message =
     clearedCount > 0
-      ? `站务大叔紧急疏通车厢！清出 ${clearedCount} 人并加时 +${seconds} 秒，快往上塞！`
+      ? `站务大叔全力清场！清出 ${clearedCount} 人并加时 +${seconds} 秒，快往上塞！`
       : `站务大叔吹哨延停！加时 +${seconds} 秒，抓紧调度！`;
 
   return { state: s, events: [{ type: 'revived', clearedCount, message }] };
@@ -1032,7 +1033,7 @@ export function reduce(state: GameState, action: GameAction): GameResult {
     case 'tick':
       return tick(state, action.dt);
     case 'revive':
-      return revive(state, action.seconds ?? 15);
+      return revive(state, action.seconds ?? 25);
     default:
       return reject(state, '未知操作');
   }

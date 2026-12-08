@@ -32,6 +32,7 @@ import {
 } from '../../../apps/web/src/core/GameCore';
 import {
   CanvasLayoutSystem,
+  ComboEffectOverlay,
   STAGE_ZONE_PERCENTS,
   VoiceBubbleComponent,
 } from '../../../apps/web/src/canvas/CanvasApp';
@@ -42,9 +43,19 @@ import {
 } from '../../../apps/web/src/canvas/CanvasIcons';
 import { drawNeonPixelHalo } from '../../../apps/web/src/canvas/CanvasPrimitives';
 import { drawPixelTrainSidePreview } from '../../../apps/web/src/canvas/CanvasSprites';
+import { HitRegionRegistry } from '../../../apps/web/src/canvas/HitRegionRegistry';
 import type { StageVoiceAnchors } from '../../../apps/web/src/canvas/screens/GameStageRenderer';
+import { WeChatPlatformAdapter } from '../../../apps/web/src/platform/PlatformAdapter';
 import { TRAIN_DECORATION_LIST, TRAIN_MODEL_LIST } from '../src/data/cosmetics';
-import type { BroadcastDialect, SaveData } from '../src/types';
+import { generateMorningRushBattleReport } from '../src/data/dialects';
+import type {
+  BannerAdPlacement,
+  BroadcastDialect,
+  InterstitialAdPlacement,
+  RewardedAdPlacement,
+  SaveData,
+  ShareReportPayload,
+} from '../src/types';
 
 function createMockBridge() {
   const storage = new Map<string, string>();
@@ -452,22 +463,14 @@ test('SeatHoggerPassenger resists normal trio elimination and remove prop until 
   assert.equal(core.getSeatedHoggerCount(), 1);
   assert.equal(core.seats[0].id, 'seat-hog-1');
 
-  // Ordinary 'remove' prop (请下车) cannot remove the hogger
+  // Direction A: Using 'remove' prop (请下车) on a seated hogger consumes 1 charge and triggers broadcast blast eviction!
   const prevRemoveCount = core.propsLeft.remove;
   core.activateProp('remove');
   core.selectSeatToRemove(0);
-  assert.equal(core.getSeatedHoggerCount(), 1);
-  assert.equal(core.propsLeft.remove, prevRemoveCount);
-  assert.ok(sounds.includes('fail'));
-
-  // Clicking Broadcast Eviction skill ('广播驱逐') evicts the hogger + triggers megaphone shockwaves & blast animation!
-  const prevEvictCount = core.broadcastEvictLeft;
-  const evicted = core.activateBroadcastEvict();
-  assert.equal(evicted, true);
   assert.equal(core.getSeatedHoggerCount(), 0);
   assert.equal(core.seats.length, 0);
   assert.equal(hoggerInCore.evictedByBroadcast, true);
-  assert.equal(core.broadcastEvictLeft, prevEvictCount - 1);
+  assert.equal(core.propsLeft.remove, prevRemoveCount - 1);
   assert.ok(sounds.includes('hogger_evict'));
   assert.equal(core.broadcastShockwaves.length, 3);
   assert.ok(core.evictedHoggerBlast !== null);
@@ -477,9 +480,29 @@ test('SeatHoggerPassenger resists normal trio elimination and remove prop until 
   for (let i = 0; i < 12; i++) core.tick(0.1);
   assert.equal(core.evictedHoggerBlast, null);
   assert.equal(core.broadcastShockwaves.length, 0);
+
+  // Upgraded revive: kicks ALL seated hoggers, ensures >= 3 free seats, and adds +25 seconds
+  core.seats = [
+    createSeatHogger('rev-hog-1'),
+    createSeatHogger('rev-hog-2'),
+    createPassengerModel('rev-n1', core.routeStops[0]),
+    createPassengerModel('rev-n2', core.routeStops[1] ?? core.routeStops[0]),
+    createPassengerModel('rev-n3', core.routeStops[2] ?? core.routeStops[0]),
+    createPassengerModel('rev-n4', core.routeStops[0]),
+  ];
+  core.timeLeft = 0;
+  core.screen = 'GAME_OVER';
+  core.watchReviveAd();
+  core.adCountdown = 0;
+  core.completeAd();
+  assert.equal(core.screen, 'PLAYING');
+  assert.equal(core.reviveUsed, true);
+  assert.equal(core.getSeatedHoggerCount(), 0);
+  assert.ok(core.maxSeats - getSeatedCapacityUsed(core.seats) >= 3);
+  assert.equal(core.timeLeft, 25);
 });
 
-test('VoiceBubbleComponent anchors dialect bubbles to passenger or megaphone and animates slow rise + fade-out', () => {
+test('VoiceBubbleComponent anchors dialect bubbles without blocking top train carriage and supports immediate dismissal', () => {
   const { bridge } = createMockBridge();
   const vm = new VoiceTriggerManager(bridge);
 
@@ -497,25 +520,67 @@ test('VoiceBubbleComponent anchors dialect bubbles to passenger or megaphone and
   assert.equal(passengerBubble.anchor.kind, 'passenger');
 
   const anchors: StageVoiceAnchors = {
-    megaphone: { cx: 66, topY: 320 },
-    byPassengerId: new Map([['u-42', { cx: 148, topY: 190 }]]),
-    bySeatIndex: new Map([[1, { cx: 148, topY: 190 }]]),
-    byLanePos: new Map([['0:0', { cx: 88, topY: 420 }]]),
+    megaphone: { cx: 66, topY: 237 },
+    byPassengerId: new Map([['u-42', { cx: 148, topY: 165 }]]),
+    bySeatIndex: new Map([[1, { cx: 148, topY: 165 }]]),
+    byLanePos: new Map([['0:0', { cx: 88, topY: 325 }]]),
   };
 
-  assert.deepEqual(VoiceBubbleComponent.resolveAnchor(megaphoneBubble, anchors), { cx: 66, topY: 320 });
-  assert.deepEqual(VoiceBubbleComponent.resolveAnchor(passengerBubble, anchors), { cx: 148, topY: 190 });
+  assert.deepEqual(VoiceBubbleComponent.resolveAnchor(megaphoneBubble, anchors), { cx: 66, topY: 237 });
+  assert.deepEqual(VoiceBubbleComponent.resolveAnchor(passengerBubble, anchors), { cx: 148, topY: 165 });
 
-  // Animation rises upward and fades out as ttl decreases
+  // Animation settles downward gently (never upward into carriage) and fades out
   const startAnim = VoiceBubbleComponent.computeAnimation({ ...megaphoneBubble, ttl: megaphoneBubble.maxTtl });
   const midAnim = VoiceBubbleComponent.computeAnimation({ ...megaphoneBubble, ttl: megaphoneBubble.maxTtl * 0.5 });
   const endAnim = VoiceBubbleComponent.computeAnimation({ ...megaphoneBubble, ttl: megaphoneBubble.maxTtl * 0.1 });
 
   assert.equal(startAnim.riseY, 0);
-  assert.ok(midAnim.riseY < startAnim.riseY);
-  assert.ok(endAnim.riseY < midAnim.riseY);
+  assert.ok(midAnim.riseY >= startAnim.riseY);
+  assert.ok(endAnim.riseY >= midAnim.riseY);
   assert.equal(midAnim.alpha, 1);
   assert.ok(endAnim.alpha < midAnim.alpha);
+
+  // Placement never overlaps the top train carriage
+  const frame = { x: 0, y: 0, w: 375, h: 667 };
+  const layout = CanvasLayoutSystem.computeStageLayout(frame, 0, 0);
+  const carriageBottom =
+    layout.bottomDispatchZone.trainCarriageRect.y + layout.bottomDispatchZone.trainCarriageRect.h;
+
+  const megaphonePlacement = VoiceBubbleComponent.computeBubblePlacement(
+    anchors.megaphone,
+    180,
+    42,
+    midAnim.riseY,
+    0,
+    frame,
+    layout
+  );
+  assert.ok(megaphonePlacement.y >= carriageBottom + 4);
+  assert.equal(megaphonePlacement.tailDirection, 'up');
+
+  const seatedPlacement = VoiceBubbleComponent.computeBubblePlacement(
+    anchors.bySeatIndex.get(1)!,
+    180,
+    42,
+    midAnim.riseY,
+    0,
+    frame,
+    layout
+  );
+  assert.ok(seatedPlacement.y >= carriageBottom + 4);
+  assert.equal(seatedPlacement.tailDirection, 'up');
+
+  // GameCore caps activeVoiceBubbles to 1 and dismissVoiceBubbles clears immediately
+  const core = new GameCore(bridge);
+  core.startLevel(1);
+  core.confirmIntroModal();
+  for (let i = 0; i < 8; i++) core.tick(0.1);
+  core.broadcastUncle('combo', { force: true });
+  core.broadcastUncle('combo', { force: true });
+  assert.equal(core.getActiveVoiceBubbles().length, 1);
+  core.dismissVoiceBubbles();
+  assert.equal(core.getActiveVoiceBubbles().length, 0);
+  assert.equal(core.activeVoiceBubble, null);
 });
 
 test('All procedural pixel icons and decor previews render geometry cleanly with zero emoji icons in Canvas/Core', async () => {
@@ -725,5 +790,475 @@ test('drawNeonPixelHalo renders pulsing neon glow bloom, brackets, and pointer t
   assert.equal(textDrawn, '建议换位');
 });
 
+test('HitRegionRegistry supports bubble click-through priority and rapid boarding never drops clicks during transitions', () => {
+  const hits = new HitRegionRegistry();
+  let boardedLane = -1;
+  hits.addButton('board-lane-0', { x: 10, y: 290, w: 85, h: 220 }, () => {
+    boardedLane = 0;
+  });
 
+  const bubbleRects = [{ x: 12, y: 250, w: 180, h: 56 }];
+  // Point (40, 295) overlaps BOTH the broadcast bubble AND the underlying passenger lane
+  const probe = hits.findHitWithPassThrough(40, 295, bubbleRects);
+  assert.equal(probe.passedThroughOverlay, true);
+  assert.equal(probe.hit?.id, 'board-lane-0');
+
+  // Slight finger drift (15px) during tap still registers cleanly
+  hits.handlePointerDown(40, 295, bubbleRects);
+  hits.handlePointerMove(40, 310, {});
+  hits.handlePointerUp(40, 310, bubbleRects);
+  assert.equal(boardedLane, 0);
+
+  // Rapid boardFromLane during arriving or pendingMatch flushes immediately without dropping click
+  const { bridge } = createMockBridge();
+  const core = new GameCore(bridge);
+  core.startLevel(1);
+  core.confirmIntroModal();
+  assert.equal(core.trainPhase, 'arriving');
+  const firstLaneIdx = core.lanes.findIndex((c) => c.length > 0);
+  const expectedPassengerId = core.lanes[firstLaneIdx][0].id;
+  core.boardFromLane(firstLaneIdx);
+  assert.equal(core.trainPhase, 'docked');
+  assert.ok(core.seats.some((s) => s.id === expectedPassengerId));
+});
+
+test('Consecutive timed eliminations trigger comboStreak, center ComboEffectOverlay popup, and damped screen shake', () => {
+  const { bridge, sounds } = createMockBridge();
+  const core = new GameCore(bridge);
+  core.startLevel(1);
+  core.confirmIntroModal();
+  for (let i = 0; i < 6; i++) core.tick(0.1);
+
+  const destA = core.routeStops[0];
+  const destB = core.routeStops[1] ?? destA;
+
+  // Set up two consecutive single-trio eliminations across separate boarding actions
+  core.seats = [
+    createPassengerModel('s-a1', destA, 'worker', { status: 'SEATED' }),
+    createPassengerModel('s-a2', destA, 'worker', { status: 'SEATED' }),
+    createPassengerModel('s-b1', destB, 'student', { status: 'SEATED' }),
+    createPassengerModel('s-b2', destB, 'student', { status: 'SEATED' }),
+  ];
+  const lanes = core.queueManager.getAllLanes();
+  lanes[0] = [createPassengerModel('q-a3', destA, 'worker', { status: 'QUEUED' })];
+  lanes[1] = [createPassengerModel('q-b3', destB, 'student', { status: 'QUEUED' })];
+
+  // 1st elimination -> comboStreak = 1, no combo popup yet
+  core.boardFromLane(0);
+  assert.equal(core.comboStreak, 1);
+  assert.equal(core.comboPopup, null);
+  for (let i = 0; i < 4; i++) core.tick(0.1);
+
+  // 2nd elimination within combo window -> comboStreak = 2, triggers Combo popup & screen shake
+  core.boardFromLane(1);
+  assert.equal(core.comboStreak, 2);
+  assert.ok(core.comboPopup !== null);
+  assert.equal(core.comboPopup?.combo, 2);
+  assert.ok(core.shakeTimeLeft > 0);
+  assert.ok(core.shakeIntensity > 0);
+  assert.ok(sounds.includes('combo'));
+
+  // Screen shake calculation returns non-zero damped offset during active shake, and zero when expired
+  const shakeActive = ComboEffectOverlay.computeScreenShake(core.shakeTimeLeft, core.shakeIntensity, 0.35);
+  assert.ok(shakeActive.x !== 0 || shakeActive.y !== 0);
+  assert.deepEqual(ComboEffectOverlay.computeScreenShake(0, core.shakeIntensity, 0.35), { x: 0, y: 0 });
+
+  // Animation overshoots cleanly on pop-in and fades out cleanly near expiration
+  const animStart = ComboEffectOverlay.computeAnimation({
+    combo: 3,
+    ttl: 1.05,
+    maxTtl: 1.15,
+    destination: destA,
+  });
+  assert.ok(animStart.scale > 1.0);
+  const animEnd = ComboEffectOverlay.computeAnimation({
+    combo: 3,
+    ttl: 0.05,
+    maxTtl: 1.15,
+    destination: destA,
+  });
+  assert.ok(animEnd.alpha < 0.3);
+
+  // Render draws pixel combo popup centered at frame with expected x2 & COMBO labels
+  const drawnTexts: string[] = [];
+  let fillRectCount = 0;
+  let translatedTo: [number, number] | null = null;
+  const mockCtx = {
+    fillStyle: '',
+    globalAlpha: 1,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    save: () => {},
+    restore: () => {},
+    translate: (x: number, y: number) => {
+      translatedTo = [x, y];
+    },
+    scale: () => {},
+    fillRect: () => {
+      fillRectCount += 1;
+    },
+    fillText: (txt: string) => {
+      drawnTexts.push(txt);
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  const overlay = new ComboEffectOverlay();
+  const frame = { x: 0, y: 0, w: 375, h: 667 };
+  overlay.render(mockCtx, core.comboPopup, frame, 1.2);
+  assert.ok(fillRectCount >= 10);
+  assert.ok(drawnTexts.includes('x2'));
+  assert.ok(drawnTexts.includes('COMBO'));
+  assert.ok(translatedTo !== null);
+  assert.equal(translatedTo![0], 188);
+
+  // Ticking past TTL clears comboPopup and shake cleanly
+  for (let i = 0; i < 15; i++) core.tick(0.1);
+  assert.equal(core.comboPopup, null);
+  assert.equal(core.shakeTimeLeft, 0);
+});
+
+test('WeChatPlatformAdapter IAA APIs invoke wx rewarded, banner, and interstitial ads cleanly', async () => {
+  let closeHandler: ((res?: { isEnded?: boolean }) => void) | null = null;
+  let errorHandler: ((err: { errCode?: number; errMsg?: string }) => void) | null = null;
+  let bannerShown = 0;
+  let bannerHidden = 0;
+  let interstitialShown = 0;
+
+  const fakeWx = {
+    createCanvas: () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () => ({}) as CanvasRenderingContext2D,
+      }) as unknown as HTMLCanvasElement,
+    getSystemInfoSync: () => ({ windowWidth: 375, windowHeight: 667, pixelRatio: 2 }),
+    createRewardedVideoAd: () => ({
+      load: async () => {},
+      show: async () => {},
+      onLoad: () => {},
+      onError: (cb: (err: { errCode?: number; errMsg?: string }) => void) => {
+        errorHandler = cb;
+      },
+      offError: () => {
+        errorHandler = null;
+      },
+      onClose: (cb: (res?: { isEnded?: boolean }) => void) => {
+        closeHandler = cb;
+      },
+      offClose: () => {
+        closeHandler = null;
+      },
+    }),
+    createBannerAd: () => ({
+      style: { left: 0, top: 0, width: 320 },
+      show: async () => {
+        bannerShown += 1;
+      },
+      hide: () => {
+        bannerHidden += 1;
+      },
+      destroy: () => {},
+    }),
+    createInterstitialAd: () => ({
+      show: async () => {
+        interstitialShown += 1;
+      },
+    }),
+  };
+
+  const adapter = new WeChatPlatformAdapter(fakeWx, {
+    rewarded: { revive: 'adunit-revive-1', prop_refill: 'adunit-prop-1' },
+    banner: { menu_bottom: 'adunit-banner-1' },
+    interstitial: { next_level: 'adunit-inter-1' },
+  });
+
+  assert.equal(adapter.hasRealRewardedAd('revive'), true);
+  assert.equal(adapter.hasRealRewardedAd('double_victory'), false);
+
+  // Completed rewarded video
+  const rewardPromise = adapter.showRewardedAd('revive');
+  assert.ok(closeHandler !== null);
+  closeHandler!({ isEnded: true });
+  const resOk = await rewardPromise;
+  assert.deepEqual(resOk, { supported: true, rewarded: true, cancelled: false });
+
+  // Cancelled early
+  const cancelPromise = adapter.showRewardedAd('prop_refill');
+  closeHandler!({ isEnded: false });
+  const resCancel = await cancelPromise;
+  assert.deepEqual(resCancel, { supported: true, rewarded: false, cancelled: true });
+
+  // Error path
+  const errPromise = adapter.showRewardedAd('revive');
+  errorHandler!({ errCode: 1004, errMsg: 'no_ad' });
+  const resErr = await errPromise;
+  assert.equal(resErr.supported, true);
+  assert.equal(resErr.rewarded, false);
+  assert.equal(resErr.error, 'no_ad');
+
+  // Banner & Interstitial
+  adapter.showBannerAd('menu_bottom');
+  assert.equal(bannerShown, 1);
+  adapter.hideBannerAd();
+  assert.equal(bannerHidden, 1);
+  const shownInter = await adapter.showInterstitialAd('next_level');
+  assert.equal(shownInter, true);
+  assert.equal(interstitialShown, 1);
+});
+
+test('GameCore IAA orchestrates real ads, simulated fallback, prop_refill, banners, and Lv6+ interstitials', async () => {
+  const { bridge: baseBridge } = createMockBridge();
+  const bannersShown: BannerAdPlacement[] = [];
+  let bannerHideCount = 0;
+  const interstitialCalls: InterstitialAdPlacement[] = [];
+  const rewardedPlacements: RewardedAdPlacement[] = [];
+  let nextRewardOutcome = true;
+
+  const core = new GameCore({
+    ...baseBridge,
+    hasRealRewardedAd: (placement) => placement !== 'double_checkin',
+    showRewardedAd: async (placement) => {
+      rewardedPlacements.push(placement);
+      return nextRewardOutcome
+        ? { supported: true, rewarded: true, cancelled: false }
+        : { supported: true, rewarded: false, cancelled: true };
+    },
+    showBannerAd: (p) => bannersShown.push(p),
+    hideBannerAd: () => {
+      bannerHideCount += 1;
+    },
+    showInterstitialAd: async (p) => {
+      interstitialCalls.push(p);
+      return true;
+    },
+  });
+
+  // Navigation triggers banner show/hide
+  core.openLevelSelect();
+  assert.equal(bannersShown[bannersShown.length - 1], 'level_select_bottom');
+
+  core.startLevel(6);
+  core.confirmIntroModal();
+  assert.ok(bannerHideCount >= 1);
+
+  // Depleted prop -> prop_refill real ad grants +1 immediately
+  core.propsLeft = { ...core.propsLeft, swap: 0 };
+  nextRewardOutcome = true;
+  core.watchPropRefillAd('swap');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(rewardedPlacements[rewardedPlacements.length - 1], 'prop_refill');
+  assert.equal(core.propsLeft.swap, 1);
+  assert.equal(core.screen, 'PLAYING');
+
+  // Cancelled ad does not grant reward
+  core.propsLeft = { ...core.propsLeft, shout: 0 };
+  nextRewardOutcome = false;
+  core.watchPropRefillAd('shout');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(core.propsLeft.shout, 0);
+  assert.ok(core.toast?.text.includes('完整观看'));
+
+  // Placement without real adUnitId ('double_checkin') gracefully falls back to SIMULATED_AD
+  core.dailyCheckIn();
+  core.watchCheckInAd();
+  assert.equal(core.screen, 'SIMULATED_AD');
+  core.adCountdown = 0;
+  core.completeAd();
+  assert.equal(core.screen, 'TITLE_MENU');
+
+  // Interstitial only triggers on Lv >= 6 with 90s cooldown
+  core.startLevel(2);
+  core.nextCampaignLevel();
+  assert.equal(interstitialCalls.length, 0);
+
+  core.clockTime = 120;
+  core.startLevel(6);
+  core.nextCampaignLevel();
+  assert.equal(interstitialCalls.length, 1);
+  core.nextCampaignLevel(); // within 90s cooldown -> skipped
+  assert.equal(interstitialCalls.length, 1);
+});
+
+test('Lv1-5 visual decluttering and metro-farce micro-performance physics/tags behave cleanly', () => {
+  const { bridge } = createMockBridge();
+  const core = new GameCore(bridge);
+
+  // Lv1-2 warmup & Lv1-5 onboarding flags
+  core.startLevel(1);
+  core.confirmIntroModal();
+  for (let i = 0; i < 6; i++) core.tick(0.1);
+  assert.equal(core.isWarmupLevel(), true);
+  assert.equal(core.isEarlyOnboardingLevel(), true);
+
+  // Lv1 routine single boarding suppresses noisy floating bubble & comic spam
+  const destA = core.routeStops[0];
+  core.seats = [];
+  core.queueManager.getAllLanes()[0] = [
+    createPassengerModel('lv1-p1', destA, 'commuter', { status: 'QUEUED' }),
+    createPassengerModel('lv1-p2', destA, 'commuter', { status: 'QUEUED' }),
+  ];
+  core.boardFromLane(0);
+  assert.equal(core.activeVoiceBubble, null);
+  assert.equal(core.floatingComicTags.length, 0);
+  assert.ok(core.seatBoardAnims['lv1-p1'] > 0);
+  assert.ok(core.laneStepAnims[0] > 0);
+
+  // Spring-damper carriageBounce settles cleanly over time
+  for (let i = 0; i < 12; i++) core.tick(0.1);
+  assert.equal(core.carriageBounce, 0);
+  assert.equal(Object.keys(core.seatBoardAnims).length, 0);
+
+  // Lv6 disables early onboarding decluttering and plays full micro-performance tags + shout wave
+  core.startLevel(6);
+  core.confirmIntroModal();
+  for (let i = 0; i < 6; i++) core.tick(0.1);
+  assert.equal(core.isWarmupLevel(), false);
+  assert.equal(core.isEarlyOnboardingLevel(), false);
+
+  const d6 = core.routeStops[0];
+  core.seats = [
+    createPassengerModel('lv6-s1', d6, 'worker', { status: 'SEATED' }),
+    createPassengerModel('lv6-s2', d6, 'worker', { status: 'SEATED' }),
+  ];
+  core.queueManager.getAllLanes()[0] = [
+    createPassengerModel('lv6-q3', d6, 'worker', { status: 'QUEUED' }),
+  ];
+  core.boardFromLane(0);
+  assert.ok(core.floatingComicTags.some((t) => t.text.includes('喷射')));
+  assert.ok(core.impactFlashAlpha > 0);
+  assert.ok(core.ejectParticles.some((pt) => pt.kind === 'passenger'));
+
+  for (let i = 0; i < 6; i++) core.tick(0.1);
+
+  core.propsLeft = { ...core.propsLeft, shout: 2 };
+  core.activateProp('shout');
+  assert.ok(core.shoutWaveEffect !== null);
+  assert.ok(core.floatingComicTags.some((t) => t.text.includes('定!')));
+
+  for (let i = 0; i < 12; i++) core.tick(0.1);
+  assert.equal(core.shoutWaveEffect, null);
+  assert.equal(core.floatingComicTags.length, 0);
+});
+
+test('Morning Rush emotional achievements, battle report dialect quotes, and WeChat share hook work end-to-end', async () => {
+  // 1. Pure report generator covers clutch win, hogger eviction, and combo personas
+  const clutchReport = generateMorningRushBattleReport({
+    outcome: 'victory',
+    isEndless: false,
+    levelId: 20,
+    routeName: '1号线 · 枢纽换乘',
+    delivered: 24,
+    stopsCleared: 0,
+    maxCombo: 6,
+    hoggersEvicted: 3,
+    cuttersStopped: 1,
+    propsUsedCount: 2,
+    endTimeLeft: 3,
+    victoryStars: 1,
+    reviveUsed: false,
+    dialect: 'cantonese',
+  });
+  assert.equal(clutchReport.mood, 'clutch');
+  assert.equal(clutchReport.achievementBadge, '丝血绝杀');
+  assert.ok(clutchReport.personaTitle.includes('1号线'));
+  assert.equal(clutchReport.dialectLabel, '粤语');
+
+  const evictReport = generateMorningRushBattleReport({
+    outcome: 'victory',
+    isEndless: false,
+    levelId: 12,
+    routeName: '1号线 · 市区通勤',
+    delivered: 18,
+    stopsCleared: 0,
+    maxCombo: 2,
+    hoggersEvicted: 4,
+    cuttersStopped: 0,
+    propsUsedCount: 2,
+    endTimeLeft: 18,
+    victoryStars: 3,
+    reviveUsed: false,
+    dialect: 'mandarin',
+  });
+  assert.equal(evictReport.mood, 'evict');
+  assert.ok(evictReport.summaryLine.includes('劝退 4 位霸座'));
+  assert.ok(evictReport.personaTitle.includes('铁面站长'));
+
+  // 2. GameCore generates battle report on victory, supports dialect cycling, and grants one-time share +5 tickets
+  const { bridge } = createMockBridge();
+  const sharedPayloads: ShareReportPayload[] = [];
+  const core = new GameCore({
+    ...bridge,
+    shareBattleReport: async (payload) => {
+      sharedPayloads.push(payload);
+      return { shared: true, channel: 'wechat' };
+    },
+  });
+
+  core.startLevel(15);
+  core.confirmIntroModal();
+  for (let i = 0; i < 6; i++) core.tick(0.1);
+
+  const d15 = core.routeStops[0];
+  core.seats = [
+    createSeatHogger('hog-rep-1'),
+    createPassengerModel('rep-s1', d15, 'worker', { status: 'SEATED' }),
+    createPassengerModel('rep-s2', d15, 'worker', { status: 'SEATED' }),
+  ];
+  core.propsLeft = { ...core.propsLeft, remove: 2 };
+  core.activateProp('remove');
+  core.selectSeatToRemove(0);
+  assert.equal(core.matchHoggersEvicted, 1);
+
+  core.delivered = core.currentLevel.targetDelivered - 1;
+  core.queueManager.getAllLanes().forEach((col, i) => {
+    col.length = 0;
+    if (i === 0) col.push(createPassengerModel('rep-last', d15, 'worker', { status: 'QUEUED' }));
+  });
+  core.surgePool = [];
+  core.boardFromLane(0);
+  for (let i = 0; i < 12; i++) core.tick(0.1);
+
+  assert.equal(core.screen, 'VICTORY');
+  assert.ok(core.morningBattleReport !== null);
+  assert.equal(core.morningBattleReport?.mood, 'evict');
+
+  core.openShareReportModal();
+  assert.equal(core.shareReportModalOpen, true);
+  const initialDialect = core.morningBattleReport?.dialect;
+  core.cycleReportDialect();
+  assert.notEqual(core.morningBattleReport?.dialect, initialDialect);
+
+  const ticketsBeforeShare = core.save.tickets;
+  await core.triggerShareBattleReport();
+  assert.equal(sharedPayloads.length, 1);
+  assert.equal(core.save.tickets, ticketsBeforeShare + 5);
+  await core.triggerShareBattleReport();
+  assert.equal(core.save.tickets, ticketsBeforeShare + 5); // bonus only once per match
+
+  // 3. WeChatPlatformAdapter shareBattleReport snapshots canvas & invokes wx.shareAppMessage
+  let sharedWxMsg: { title: string; imageUrl?: string; query?: string } | null = null;
+  const fakeWx = {
+    createCanvas: () =>
+      ({
+        width: 750,
+        height: 1334,
+        getContext: () => ({}) as CanvasRenderingContext2D,
+        toTempFilePathSync: () => 'wxfile://temp_report.png',
+      }) as unknown as HTMLCanvasElement,
+    getSystemInfoSync: () => ({ windowWidth: 375, windowHeight: 667, pixelRatio: 2 }),
+    shareAppMessage: (opts: { title: string; imageUrl?: string; query?: string }) => {
+      sharedWxMsg = opts;
+    },
+  };
+  const wxAdapter = new WeChatPlatformAdapter(fakeWx);
+  const wxShareRes = await wxAdapter.shareBattleReport({
+    title: '获封1号线铁面站长',
+    query: 'from=report',
+    copyText: '战报测试',
+  });
+  assert.deepEqual(wxShareRes, { shared: true, channel: 'wechat' });
+  assert.equal(sharedWxMsg?.imageUrl, 'wxfile://temp_report.png');
+  assert.equal(sharedWxMsg?.title, '获封1号线铁面站长');
+});
 

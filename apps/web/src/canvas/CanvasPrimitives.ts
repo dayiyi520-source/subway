@@ -162,6 +162,10 @@ export function fillRoundedRect(
   r: number
 ): void {
   const rad = Math.min(r, w / 2, h / 2);
+  if (rad <= 2 || w < 6 || h < 6) {
+    ctx.fillRect(x, y, w, h);
+    return;
+  }
   ctx.beginPath();
   ctx.moveTo(x + rad, y);
   ctx.lineTo(x + w - rad, y);
@@ -185,6 +189,10 @@ export function strokeRoundedRect(
   r: number
 ): void {
   const rad = Math.min(r, w / 2, h / 2);
+  if (rad <= 2 || w < 6 || h < 6) {
+    ctx.strokeRect(x, y, w, h);
+    return;
+  }
   ctx.beginPath();
   ctx.moveTo(x + rad, y);
   ctx.lineTo(x + w - rad, y);
@@ -199,6 +207,9 @@ export function strokeRoundedRect(
   ctx.stroke();
 }
 
+const ellipsisCache = new Map<string, string>();
+const wrapCache = new Map<string, string[]>();
+
 export function drawTextEllipsis(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -208,15 +219,31 @@ export function drawTextEllipsis(
   align: CanvasTextAlign = 'left'
 ): void {
   ctx.textAlign = align;
-  if (ctx.measureText(text).width <= maxWidth) {
-    ctx.fillText(text, x, y);
+  const wKey = Math.round(maxWidth);
+  const key = `${ctx.font}|${wKey}|${text}`;
+  const cached = ellipsisCache.get(key);
+  if (cached !== undefined) {
+    ctx.fillText(cached, x, y);
     return;
   }
-  let s = text;
-  while (s.length > 1 && ctx.measureText(`${s}…`).width > maxWidth) {
-    s = s.slice(0, -1);
+
+  let result = text;
+  if (ctx.measureText(text).width > maxWidth) {
+    let lo = 1;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    result = `${text.slice(0, lo)}…`;
   }
-  ctx.fillText(`${s}…`, x, y);
+  if (ellipsisCache.size > 256) ellipsisCache.clear();
+  ellipsisCache.set(key, result);
+  ctx.fillText(result, x, y);
 }
 
 export function wrapTextLines(
@@ -224,6 +251,13 @@ export function wrapTextLines(
   text: string,
   maxWidth: number
 ): string[] {
+  const wKey = Math.round(maxWidth);
+  const key = `${ctx.font}|${wKey}|${text}`;
+  const cached = wrapCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const lines: string[] = [];
   let line = '';
   for (const ch of text) {
@@ -236,6 +270,8 @@ export function wrapTextLines(
     }
   }
   if (line.length > 0) lines.push(line);
+  if (wrapCache.size > 256) wrapCache.clear();
+  wrapCache.set(key, lines);
   return lines;
 }
 

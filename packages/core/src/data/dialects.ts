@@ -260,12 +260,12 @@ export const MECHANIC_INTROS: Record<number, MechanicIntroData> = {
   12: {
     badge: '新阻碍 · 第 12 关解锁',
     badgeTone: 'hazard',
-    title: '霸座者 & 广播驱逐技能',
+    title: '霸座者 · 广播轰飞机制',
     previewKind: 'hogger',
     bullets: [
       '【霸座者】没有目的地且不会随普通三人消除离开，上车就占座不动！',
-      '普通【请下车】对霸座者无效，必须点击【广播驱逐】技能才会乖乖下车！',
-      '合理规划驱逐次数，别让霸座者把 6 个宝贵座位全部堵死。',
+      '点击底部【请下车】道具并选中霸座者，即可触发站务大叔广播轰飞，将其永久请离！',
+      '合理规划【请下车】次数，别让霸座者把 6 个宝贵座位全部堵死。',
     ],
   },
   14: {
@@ -525,6 +525,26 @@ export const STATION_RIVAL_ENTRIES: RankDispatcherEntry[] = [
   },
 ];
 
+export const METRO_CITIES = [
+  '重庆地铁环线',
+  '北京地铁1号线',
+  '上海地铁2号线',
+  '广州地铁3号线',
+  '深圳地铁11号线',
+  '成都地铁2号线',
+  '杭州地铁1号线',
+  '武汉地铁2号线',
+  '西安地铁2号线',
+  '南京地铁1号线',
+  '天津地铁1号线',
+  '青岛地铁3号线',
+  '长沙地铁2号线',
+  '苏州地铁1号线',
+  '郑州地铁1号线',
+] as const;
+
+export type MetroCityName = (typeof METRO_CITIES)[number];
+
 export const PRESET_NICKNAMES = [
   '站台调度员',
   '大喇叭大叔',
@@ -533,3 +553,292 @@ export const PRESET_NICKNAMES = [
   '刷卡飞毛腿',
   '虹桥车神',
 ];
+
+type ReportMoodQuotes = Record<
+  import('../types').MorningRushMoodKey,
+  string[]
+>;
+
+export const REPORT_DIALECT_QUOTES: Record<BroadcastDialect, ReportMoodQuotes> = {
+  mandarin: {
+    clutch: [
+      '最后一秒把门卡住发车，全车早饭都没撒！',
+      '卡点进站门都擦出火星子了，稳得一匹！',
+    ],
+    revive: [
+      '眼看要挤爆站台，站务大叔一嗓子硬生生救回整列车！',
+      '绝地反击把霸座全轰下车，这班早高峰我说了算！',
+    ],
+    evict: [
+      '穿人字拖霸座那大爷，已经被我请下车晒太阳去咯！',
+      '早高峰讲究先来后到，专治各种赖座不走的！',
+    ],
+    combo: [
+      '咔咔三连喷射清场，后面排队的直呼内行！',
+      '手速快过屏蔽门，这波连消直接清空半个站台！',
+    ],
+    cutter: [
+      '大喇叭一开谁敢插队？熊孩子老实站得比军训还直！',
+      '早高峰秩序守门员上线，想往前拱门都没有！',
+    ],
+    zero_prop: [
+      '零道具纯靠手速硬挤通关，大叔看了都递茶！',
+      '不靠喇叭不借外力，全凭眼神把整列车调度妥帖！',
+    ],
+    endless: [
+      '末班环线跑断腿，站台大爷大妈全被我顺顺当当送回家！',
+      '连闯数站不喘气，今夜地铁全线我是最靓的调度员！',
+    ],
+    smooth: [
+      '刷卡进站丝滑如风，早高峰也能准点打卡不迟到！',
+      '人人有座人人能下，今日站台和谐指数拉满！',
+    ],
+    fail: [
+      '早高峰挤得鞋都差点掉站台，下班再战必须把霸座清出去！',
+      '门外还有一大波人往前拱，差一点就能抢闸发车了！',
+    ],
+  },
+  cantonese: {
+    clutch: [
+      '最後一秒夾實度門開車，成卡車個個都有得返工！',
+      '爭少少就趕唔切啦，好彩手快拍卡過關！',
+    ],
+    revive: [
+      '差啲爆棚炒車，阿叔一開咪即刻絕地翻盤，威水！',
+      '踢走晒啲霸位阿伯，成個站台即刻鬆晒！',
+    ],
+    evict: [
+      '拎保溫杯霸住兩個位嗰位，請你落月台飲早茶啦！',
+      '我睇住成條線嘅秩序，邊個敢賴死唔郁就請邊個落車！',
+    ],
+    combo: [
+      '連消清場快過閃電，後面排隊個個睇到眼凸！',
+      '一車車飛快清晒，早高峰簡直行雲流水！',
+    ],
+    cutter: [
+      '大聲公一響邊個仲敢打尖？乖乖地企返入黃線啦！',
+      '戴黑超個細路仔企定定，咪以為我睇唔到你捐位！',
+    ],
+    zero_prop: [
+      '一件道具都唔使，純靠手速執生搞掂成班車！',
+      '唔使靠救兵，雙手直接清晒成個早高峰月台！',
+    ],
+    endless: [
+      '尾班車連過幾站都冇甩拖，今晚收工加個雙蛋飯！',
+      '夜深人靜仲喺度調度，全港鐵路最捱得係你！',
+    ],
+    smooth: [
+      '準點開門準點落車，今日打工仔個個準時返到公司！',
+      '排隊整齊車廂涼爽，阿叔都要畀個讚你！',
+    ],
+    fail: [
+      '早高峰逼到隻拖鞋都甩埋，飲啖凍奶茶再同佢死過！',
+      '爭少少就清到三個啦，下轉一於早啲開聲趕人！',
+    ],
+  },
+  sichuan: {
+    clutch: [
+      '最后两秒卡门发车，巴适得板差点就要喊冤咯！',
+      '眼看红灯闪完才挤进去，心头咚咚跳得跟打鼓一样！',
+    ],
+    revive: [
+      '站务大叔一嗓子吼翻全场，霸座全飞出去雄起咯！',
+      '本来以为要打摆子，结果硬是拐回来了太安逸！',
+    ],
+    evict: [
+      '那个端保温杯霸座的大爷，麻烦去站台喝盖碗茶哈！',
+      '莫在车厢头占起茅坑不拉屎，我今天铁面无私得很！',
+    ],
+    combo: [
+      '连消喷射跟下饺子一样巴适，整节车厢爽翻天！',
+      '这波手速快得很，后面排队的全都看憨咯！',
+    ],
+    cutter: [
+      '瓜娃子些莫拱咯！大喇叭定住哪个动哪个请出去！',
+      '按规矩排起莫乱蹿，早高峰也要讲点江湖道义嘛！',
+    ],
+    zero_prop: [
+      '啥子道具都没用全凭硬控，站长看了都要拜师！',
+      '空手套白狼清完整趟早高峰，安逸得不得了！',
+    ],
+    endless: [
+      '末班环线杀穿几大站，四川老表就是顶得住！',
+      '夜车跑得飞起，把站台上的老少爷们儿全送稳当咯！',
+    ],
+    smooth: [
+      '上车顺滑下车麻溜，早班打卡稳稳当当不扣钱！',
+      '这趟车调度得撇脱得很，一分钟都没耽搁！',
+    ],
+    fail: [
+      '早高峰挤得脑壳发昏，吃碗小面缓口气再来整！',
+      '就差临门一脚把门关拢，下把先把霸座收拾咯！',
+    ],
+  },
+  dongbei: {
+    clutch: [
+      '最后一秒咔嚓关门走人，全车老铁整得挺刺激啊！',
+      '就差一哆嗦赶上末班闸机，手速嘎嘎猛！',
+    ],
+    revive: [
+      '大叔拎大喇叭一来清道，把霸座全干飞直接逆风翻盘！',
+      '本来都要凉凉了，硬生生给整活过来太带劲了！',
+    ],
+    evict: [
+      '穿人字拖霸座那大爷，赶紧下车遛弯儿去吧别耽误事儿！',
+      '早高峰谁赖着不走我专门拾掇谁，铁面站长没毛病！',
+    ],
+    combo: [
+      '连消清场嘎嘎利索，后面排队老铁眼珠子都看直了！',
+      '咔咔一顿刷卡喷射，车厢瞬间透亮真解气！',
+    ],
+    cutter: [
+      '大喇叭一吼都老实站道上，谁敢插队我就盯谁！',
+      '戴墨镜那熊孩子别拱了，再拱给你喊到站外去！',
+    ],
+    zero_prop: [
+      '一个道具没动全凭真本事通关，这操作没谁了！',
+      '纯纯肉身调度整明白一车人，老铁硬核！',
+    ],
+    endless: [
+      '末班环线一通狂跑没掉链子，全线大站都服气！',
+      '熬最晚的班开最猛的车，今晚站台属你最排面！',
+    ],
+    smooth: [
+      '上下车倍儿麻溜，早高峰打卡一秒没耽误！',
+      '整车顺顺当当发走，站务大叔给你竖大拇哥！',
+    ],
+    fail: [
+      '早高峰挤得棉袄扣子都崩了，喝口热茶下把直接拿下！',
+      '差一点儿就腾出空座了，下把看准先治那个霸座的！',
+    ],
+  },
+};
+
+function extractLineTag(routeName: string, isEndless: boolean): string {
+  if (isEndless) return '末班环线';
+  const left = routeName.split('·')[0]?.trim() || '1号线';
+  return left.length <= 8 ? left : '1号线';
+}
+
+export function generateMorningRushBattleReport(
+  input: import('../types').MorningRushBattleReportInput
+): import('../types').MorningRushBattleReport {
+  const lineTag = extractLineTag(input.routeName, input.isEndless);
+  const seed = Math.abs(Math.floor(input.seedVariant ?? input.delivered + input.maxCombo * 3 + input.levelId));
+
+  let mood: import('../types').MorningRushMoodKey = 'smooth';
+  let achievementBadge = '准点之星';
+  let personaTitle = `${lineTag}稳健车长`;
+  let summaryLine = `稳稳送达 ${input.delivered} 位乘客，获封「${personaTitle}」`;
+  let accentTone: import('../types').MorningRushBattleReport['accentTone'] = 'emerald';
+
+  if (input.outcome === 'fail') {
+    mood = input.isEndless && input.stopsCleared >= 2 ? 'endless' : 'fail';
+    if (input.hoggersEvicted > 0) {
+      achievementBadge = '孤勇站务';
+      personaTitle = `${lineTag}硬刚霸座勇士`;
+      summaryLine = `临危劝退 ${input.hoggersEvicted} 位霸座仍遇早高峰拥堵，获封「${personaTitle}」`;
+      accentTone = 'rose';
+    } else if (input.isEndless && input.stopsCleared >= 2) {
+      achievementBadge = '夜班劳模';
+      personaTitle = `末班环线守夜车神`;
+      summaryLine = `末班连闯 ${input.stopsCleared} 站狂送 ${input.delivered} 人，获封「${personaTitle}」`;
+      accentTone = 'sky';
+    } else if (input.maxCombo >= 3) {
+      achievementBadge = '高燃惜败';
+      personaTitle = `${lineTag}差一秒冲线侠`;
+      summaryLine = `飙出 ${input.maxCombo} 连消仍惜败早高峰，获封「${personaTitle}」`;
+      accentTone = 'rose';
+    } else {
+      achievementBadge = '早高峰抗压';
+      personaTitle = `${lineTag}抗压打工人`;
+      summaryLine = `顶着人潮拼命疏导 ${input.delivered} 人，获封「${personaTitle}」`;
+      accentTone = 'rose';
+    }
+  } else if (input.endTimeLeft !== null && input.endTimeLeft <= 5) {
+    mood = 'clutch';
+    achievementBadge = '丝血绝杀';
+    personaTitle = `${lineTag}压哨车神`;
+    summaryLine = `倒计时仅剩 ${input.endTimeLeft} 秒抢闸通关，获封「${personaTitle}」`;
+    accentTone = 'gold';
+  } else if (input.reviveUsed) {
+    mood = 'revive';
+    achievementBadge = '绝地翻盘';
+    personaTitle = `${lineTag}逆风指挥官`;
+    summaryLine =
+      input.hoggersEvicted > 0
+        ? `逆风轰飞 ${input.hoggersEvicted} 位霸座翻盘，获封「${personaTitle}」`
+        : `濒临爆仓绝地逆转准点抵达，获封「${personaTitle}」`;
+    accentTone = 'gold';
+  } else if (input.hoggersEvicted >= 1) {
+    mood = 'evict';
+    achievementBadge = '铁面执法';
+    personaTitle = `${lineTag}铁面站长`;
+    summaryLine = `今日成功劝退 ${input.hoggersEvicted} 位霸座，获封「${personaTitle}」`;
+    accentTone = 'gold';
+  } else if (input.maxCombo >= 3) {
+    mood = 'combo';
+    achievementBadge = input.maxCombo >= 5 ? '连消奇迹' : '丝滑连消';
+    personaTitle = input.maxCombo >= 5 ? `${lineTag}喷射清场狂魔` : `${lineTag}甩门飞毛腿`;
+    summaryLine = `一气呵成 ${input.maxCombo} 连消清空车厢，获封「${personaTitle}」`;
+    accentTone = 'sky';
+  } else if (input.cuttersStopped >= 2) {
+    mood = 'cutter';
+    achievementBadge = '秩序主任';
+    personaTitle = `${lineTag}大喇叭教导主任`;
+    summaryLine = `大喇叭喝退插队 ${input.cuttersStopped} 回，获封「${personaTitle}」`;
+    accentTone = 'sky';
+  } else if (input.propsUsedCount === 0 && input.levelId >= 3) {
+    mood = 'zero_prop';
+    achievementBadge = '零道具大师';
+    personaTitle = `${lineTag}肉身调度大师`;
+    summaryLine = `零道具纯手速送达 ${input.delivered} 人，获封「${personaTitle}」`;
+    accentTone = 'emerald';
+  } else if (input.victoryStars === 3 && input.endTimeLeft !== null && input.endTimeLeft >= 15) {
+    mood = 'smooth';
+    achievementBadge = '早班标兵';
+    personaTitle = `${lineTag}三星模范站长`;
+    summaryLine = `余裕 ${input.endTimeLeft} 秒满星发车，获封「${personaTitle}」`;
+    accentTone = 'emerald';
+  }
+
+  const quotePool = REPORT_DIALECT_QUOTES[input.dialect]?.[mood] ?? REPORT_DIALECT_QUOTES.mandarin[mood];
+  const dialectQuote = quotePool[seed % quotePool.length];
+  const dialectLabel = DIALECT_LABELS[input.dialect] ?? '普通话';
+
+  const thirdStat = input.isEndless
+    ? { label: '连闯站数', value: `${input.stopsCleared} 站` }
+    : input.hoggersEvicted > 0
+      ? { label: '劝退霸座', value: `${input.hoggersEvicted} 位` }
+      : input.endTimeLeft !== null
+        ? { label: '余停秒数', value: `${input.endTimeLeft}s` }
+        : { label: '通关星级', value: `${input.victoryStars} 星` };
+
+  const stats: Array<{ label: string; value: string }> = [
+    { label: '最高连消', value: `x${Math.max(1, input.maxCombo)}` },
+    { label: '送达乘客', value: `${input.delivered} 人` },
+    thirdStat,
+  ];
+
+  const shareTitle = `【${achievementBadge}】我在第${input.levelId}关${summaryLine}！`;
+  const shareQuery = `from=report&level=${input.levelId}&mood=${mood}&combo=${input.maxCombo}`;
+  const copyText = `【今日地铁调度战报 · ${lineTag}】${summaryLine}｜${dialectLabel}金句：「${dialectQuote}」`;
+
+  return {
+    mood,
+    lineTag,
+    achievementBadge,
+    personaTitle,
+    summaryLine,
+    dialect: input.dialect,
+    dialectLabel,
+    dialectQuote,
+    accentTone,
+    stats,
+    shareTitle,
+    shareQuery,
+    copyText,
+    seedVariant: seed,
+  };
+}
+

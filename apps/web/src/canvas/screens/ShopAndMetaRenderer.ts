@@ -2,7 +2,8 @@ import {
   CODEX_REQUIREMENTS,
   computeAchievementMedals,
   isCodexCollected,
-  PROP_SHOP_ITEMS,
+  METRO_CITIES,
+  MetroCityName,
   RARITY_META,
   STATION_RIVAL_ENTRIES,
   TOTAL_LEVELS,
@@ -79,13 +80,12 @@ export function renderShop(
 
   // Sub-tabs
   const tabY = topY + headerH + 8;
-  const tabs: Array<{ id: 'props' | 'trains' | 'decors'; label: string; icon: PixelIconId }> = [
-    { id: 'props', label: '应急道具', icon: 'ticket' },
+  const tabs: Array<{ id: 'trains' | 'decors'; label: string; icon: PixelIconId }> = [
     { id: 'trains', label: '列车涂装', icon: 'train' },
     { id: 'decors', label: '车体配饰', icon: 'sparkle' },
   ];
-  const tGap = 6;
-  const tW = Math.floor((fw - 20 - tGap * 2) / 3);
+  const tGap = 8;
+  const tW = Math.floor((fw - 20 - tGap) / 2);
   tabs.forEach((t, idx) => {
     const r: Rect = { x: fx + 10 + idx * (tW + tGap), y: tabY, w: tW, h: 30 };
     drawPixelButton(
@@ -97,7 +97,7 @@ export function renderShop(
       { fontSize: 11.5, icon: t.icon, iconSize: 12 }
     );
     hits.addButton(`shop-tab-${t.id}`, r, () => {
-      core.shopTab = t.id;
+      core.shopTab = t.id as any;
       core.scrollOffsets.SHOP = 0;
     });
   });
@@ -176,72 +176,7 @@ export function renderShop(
   ctx.rect(listRect.x, listRect.y, listRect.w, listRect.h);
   ctx.clip();
 
-  if (core.shopTab === 'props') {
-    const rowH = 88;
-    const totalH = PROP_SHOP_ITEMS.length * (rowH + 8) + 12;
-    hits.addScrollZone('SHOP', listRect, totalH);
-    const scrollY = Math.max(0, Math.min(Math.max(0, totalH - listH), core.scrollOffsets.SHOP ?? 0));
-    core.scrollOffsets.SHOP = scrollY;
-
-    PROP_SHOP_ITEMS.forEach((item, idx) => {
-      const cy = listY + 6 + idx * (rowH + 8) - scrollY;
-      if (cy + rowH < listY || cy > listY + listH) return;
-      const cardRect: Rect = { x: fx + 10, y: cy, w: fw - 20, h: rowH };
-      drawPixelBox(ctx, cardRect, '#242C45', { borderWidth: 2, shadowOffset: 2 });
-
-      const ownedCount = core.save.ownedProps?.[item.id] ?? 0;
-      const iconFrame: Rect = { x: cardRect.x + 10, y: cardRect.y + 15, w: 58, h: 58 };
-      drawPixelBox(ctx, iconFrame, '#0F172A', {
-        borderColor: item.accentHex,
-        borderWidth: 2.5,
-        shadowOffset: 1,
-        radius: 3,
-      });
-      // Top accent ribbon inside icon frame
-      ctx.fillStyle = item.accentHex;
-      ctx.fillRect(iconFrame.x + 2, iconFrame.y + 2, iconFrame.w - 4, 4);
-
-      const propIcon: PixelIconId =
-        item.id === 'swap'
-          ? 'swap'
-          : item.id === 'remove'
-            ? 'door_exit'
-            : item.id === 'shout'
-              ? 'megaphone'
-              : 'bulb';
-      drawPixelIcon(
-        ctx,
-        propIcon,
-        iconFrame.x + iconFrame.w / 2,
-        iconFrame.y + iconFrame.h / 2 + 2,
-        38
-      );
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#FCD34D';
-      ctx.font = fontSpec(13, 800);
-      ctx.fillText(`${item.name}（库存 ${ownedCount}）`, cardRect.x + 78, cardRect.y + 26);
-      ctx.fillStyle = '#CBD5E1';
-      ctx.font = fontSpec(10.5, 600);
-      wrapTextLines(ctx, item.shortDesc, cardRect.w - 172)
-        .slice(0, 2)
-        .forEach((ln, li) => ctx.fillText(ln, cardRect.x + 78, cardRect.y + 46 + li * 14));
-
-      const buyRect: Rect = { x: cardRect.x + cardRect.w - 84, y: cardRect.y + 22, w: 74, h: 42 };
-      const canBuy = core.save.tickets >= item.price;
-      drawPixelButton(
-        ctx,
-        buyRect,
-        `${item.price}`,
-        canBuy ? '#16A34A' : '#475569',
-        hits.activePressId === `buy-prop-${item.id}`,
-        { fontSize: 11.5, icon: 'ticket', iconSize: 12, subLabel: '兑换+1', disabled: !canBuy }
-      );
-      if (canBuy) {
-        hits.addButton(`buy-prop-${item.id}`, buyRect, () => core.buyProp(item.id, item.price, item.name));
-      }
-    });
-  } else if (core.shopTab === 'trains') {
+  if (core.shopTab === 'trains') {
     const rowH = 122;
     const totalH = TRAIN_MODEL_LIST.length * (rowH + 8) + 12;
     hits.addScrollZone('SHOP', listRect, totalH);
@@ -664,46 +599,24 @@ export function renderLeaderboard(
   ctx.textBaseline = 'middle';
   ctx.fillText('站务调度排行榜', fx + 76, topY + 22);
 
-  // Scope toggle (Friends vs Global)
-  const scW = 54;
-  const fRect: Rect = { x: fx + fw - 120, y: topY + 9, w: scW, h: 26 };
-  const gRect: Rect = { x: fx + fw - 62, y: topY + 9, w: scW, h: 26 };
-  drawPixelButton(
-    ctx,
-    fRect,
-    '好友',
-    core.leaderboardScope === 'friends' ? '#0D9488' : '#334155',
-    hits.activePressId === 'lb-friends',
-    { fontSize: 10.5 }
-  );
-  drawPixelButton(
-    ctx,
-    gRect,
-    '全城',
-    core.leaderboardScope === 'global' ? '#0D9488' : '#334155',
-    hits.activePressId === 'lb-global',
-    { fontSize: 10.5 }
-  );
-  hits.addButton('lb-friends', fRect, () => (core.leaderboardScope = 'friends'));
-  hits.addButton('lb-global', gRect, () => (core.leaderboardScope = 'global'));
-
-  // Category tabs
+  // Category tabs (Stars, Endless, Combo, City League)
   const catY = topY + headerH + 8;
-  const cats: Array<{ id: 'stars' | 'endless' | 'combo'; label: string; icon: PixelIconId }> = [
+  const cats: Array<{ id: 'stars' | 'endless' | 'combo' | 'city'; label: string; icon: PixelIconId }> = [
     { id: 'stars', label: '总星数', icon: 'star' },
     { id: 'endless', label: '末班站数', icon: 'moon' },
     { id: 'combo', label: '最高连消', icon: 'lightning' },
+    { id: 'city', label: '城市赛', icon: 'trophy' },
   ];
-  const cW = Math.floor((fw - 20 - 12) / 3);
+  const cW = Math.floor((fw - 20 - 9) / 4);
   cats.forEach((c, idx) => {
-    const r: Rect = { x: fx + 10 + idx * (cW + 6), y: catY, w: cW, h: 28 };
+    const r: Rect = { x: fx + 10 + idx * (cW + 3), y: catY, w: cW, h: 28 };
     drawPixelButton(
       ctx,
       r,
       c.label,
       core.leaderboardCategory === c.id ? '#D97706' : '#26304D',
       hits.activePressId === `lb-cat-${c.id}`,
-      { fontSize: 11, icon: c.icon, iconSize: 11 }
+      { fontSize: 10, icon: c.icon, iconSize: 10 }
     );
     hits.addButton(`lb-cat-${c.id}`, r, () => {
       core.leaderboardCategory = c.id;
@@ -711,49 +624,63 @@ export function renderLeaderboard(
     });
   });
 
-  // Self Card with Nickname controls
+  // Self Card with Contribution or Stats
   const selfY = catY + 36;
-  const selfRect: Rect = { x: fx + 10, y: selfY, w: fw - 20, h: 68 };
+  const selfRect: Rect = { x: fx + 10, y: selfY, w: fw - 20, h: core.leaderboardCategory === 'city' ? 88 : 68 };
   drawPixelBox(ctx, selfRect, '#263558', { borderColor: '#FACC15', borderWidth: 2, shadowOffset: 2 });
   const totalStars = Object.values(core.save.stars).reduce((s, v) => s + v, 0);
   const bestCombo = Math.max(core.save.campaignBestCombo ?? 0, core.save.endlessBestCombo ?? 0);
+  const playerCity = core.save.playerCity || '重庆地铁环线';
+  const myContribution = totalStars * 10 + core.save.endlessBestDelivered;
+  const now = new Date();
+  const isCityClosed = now.getHours() === 23 && now.getMinutes() >= 50;
 
   ctx.fillStyle = '#FCD34D';
   ctx.font = fontSpec(13, 800);
   ctx.textAlign = 'left';
-  const shownName = core.editingName ? `${core.draftName}_` : core.save.playerName || '站台调度员';
-  ctx.fillText(`我 · ${shownName}`, selfRect.x + 12, selfRect.y + 22);
+  ctx.fillText(`我 · ${core.save.playerName || '站台调度员'}`, selfRect.x + 12, selfRect.y + 18);
 
-  drawStar(ctx, selfRect.x + 17, selfRect.y + 45.5, 5, true);
-  ctx.fillStyle = '#CBD5E1';
-  ctx.font = fontSpec(10.5, 700, true);
-  ctx.fillText(
-    `${totalStars}/${TOTAL_LEVELS * 3} · 末班 ${core.save.endlessBestStops}站 · ${bestCombo}连消`,
-    selfRect.x + 26,
-    selfRect.y + 46
-  );
+  if (core.leaderboardCategory === 'city') {
+    ctx.fillStyle = '#93C5FD';
+    ctx.font = fontSpec(10.5, 700);
+    ctx.fillText(`城市赛区：【${playerCity}】 · 个人贡献值：${myContribution} 人`, selfRect.x + 12, selfRect.y + 36);
 
-  const editRect: Rect = { x: selfRect.x + selfRect.w - 130, y: selfRect.y + 12, w: 56, h: 26 };
-  const randRect: Rect = { x: selfRect.x + selfRect.w - 68, y: selfRect.y + 12, w: 58, h: 26 };
-  drawPixelButton(
-    ctx,
-    editRect,
-    core.editingName ? '输入中' : '改昵称',
-    '#2563EB',
-    hits.activePressId === 'lb-edit-name',
-    { fontSize: 10 }
-  );
-  drawPixelButton(ctx, randRect, '随机名', '#7C3AED', hits.activePressId === 'lb-rand-name', {
-    fontSize: 10,
-  });
-  hits.addButton('lb-edit-name', editRect, onStartNameEdit);
-  hits.addButton('lb-rand-name', randRect, () => core.cycleNickname());
+    if (isCityClosed) {
+      ctx.fillStyle = '#EF4444';
+      ctx.font = fontSpec(10, 800);
+      ctx.fillText('【城市榜已于23:50收榜，次日00:00重置开赛】', selfRect.x + 12, selfRect.y + 60);
+    } else {
+      const cycleCityR: Rect = { x: selfRect.x + 12, y: selfRect.y + 54, w: 96, h: 26 };
+      drawPixelButton(ctx, cycleCityR, '切换赛区(每日1次)', '#0284C7', hits.activePressId === 'lb-cycle-city', {
+        fontSize: 9,
+        icon: 'retry',
+        iconSize: 9,
+      });
+      hits.addButton('lb-cycle-city', cycleCityR, () => core.cyclePlayerCity());
+
+      ctx.fillStyle = '#F43F5E';
+      ctx.font = fontSpec(9.5, 700);
+      ctx.fillText('你所在的城市还差 14 站超过北京地铁1号线，去帮一把！', selfRect.x + 112, selfRect.y + 67);
+    }
+  } else {
+    drawStar(ctx, selfRect.x + 17, selfRect.y + 45.5, 5, true);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = fontSpec(10.5, 700, true);
+    ctx.fillText(
+      `${totalStars}/${TOTAL_LEVELS * 3} · 末班 ${core.save.endlessBestStops}站 · ${bestCombo}连消`,
+      selfRect.x + 26,
+      selfRect.y + 46
+    );
+  }
 
   // Sorted list
   const selfEntry = {
     id: 'self',
     name: core.save.playerName || '站台调度员',
-    stationTitle: `${Math.min(6, Math.floor((core.save.unlockedLevel - 1) / 20) + 1)}号线 · 第${core.save.unlockedLevel}关`,
+    stationTitle:
+      core.leaderboardCategory === 'city'
+        ? `${playerCity} · 首席主力`
+        : `${Math.min(6, Math.floor((core.save.unlockedLevel - 1) / 20) + 1)}号线 · 第${core.save.unlockedLevel}关`,
     avatarProf: 'inspector' as const,
     stars: totalStars,
     unlockedLevel: core.save.unlockedLevel,
@@ -764,17 +691,27 @@ export function renderLeaderboard(
     isSelf: true,
   };
 
-  const baseRivals =
-    core.leaderboardScope === 'friends'
-      ? STATION_RIVAL_ENTRIES.filter((r) => r.isFriend)
+  const cityRivals = [
+    { id: 'c-1', name: '北京地铁1号线', stationTitle: '京城老铁 · 枢纽战神', avatarProf: 'inspector' as const, stars: 360, unlockedLevel: 120, endlessStops: 22, endlessDelivered: 510, bestCombo: 12, isFriend: false },
+    { id: 'c-2', name: '上海地铁2号线', stationTitle: '魔都小陆 · 东西大动脉', avatarProf: 'doctor' as const, stars: 338, unlockedLevel: 115, endlessStops: 19, endlessDelivered: 440, bestCombo: 11, isFriend: true },
+    { id: 'c-3', name: '广州地铁3号线', stationTitle: '羊城阿标 · 机场快线', avatarProf: 'courier' as const, stars: 295, unlockedLevel: 102, endlessStops: 16, endlessDelivered: 380, bestCombo: 9, isFriend: true },
+    { id: 'c-4', name: '深圳地铁11号线', stationTitle: '鹏城鹏哥 · 商务干线', avatarProf: 'coder' as const, stars: 270, unlockedLevel: 92, endlessStops: 14, endlessDelivered: 320, bestCombo: 8, isFriend: false },
+    { id: 'c-5', name: '成都地铁2号线', stationTitle: '蓉城川妹 · 东西枢纽', avatarProf: 'nurse' as const, stars: 245, unlockedLevel: 84, endlessStops: 12, endlessDelivered: 290, bestCombo: 8, isFriend: true },
+    { id: 'c-6', name: '杭州地铁1号线', stationTitle: '杭城阿杭 · 湖滨风景线', avatarProf: 'runner' as const, stars: 210, unlockedLevel: 72, endlessStops: 10, endlessDelivered: 240, bestCombo: 7, isFriend: false },
+  ];
+
+  const basePool =
+    core.leaderboardCategory === 'city'
+      ? cityRivals
       : STATION_RIVAL_ENTRIES;
-  const rows = [selfEntry, ...baseRivals].sort((a, b) => {
-    if (core.leaderboardCategory === 'stars') return b.stars - a.stars;
+
+  const rows = [selfEntry, ...basePool].sort((a, b) => {
+    if (core.leaderboardCategory === 'stars' || core.leaderboardCategory === 'city') return b.stars - a.stars;
     if (core.leaderboardCategory === 'endless') return b.endlessStops - a.endlessStops;
     return b.bestCombo - a.bestCombo;
   });
 
-  const listY = selfY + 76;
+  const listY = (core.leaderboardCategory === 'city' ? selfY + 96 : selfY + 76);
   const listH = bottomY - listY - 8;
   const listRect: Rect = { x: fx, y: listY, w: fw, h: listH };
 
@@ -793,8 +730,9 @@ export function renderLeaderboard(
     const cy = listY + 4 + idx * (rowH + 6) - scrollY;
     if (cy + rowH < listY || cy > listY + listH) return;
     const cardRect: Rect = { x: fx + 10, y: cy, w: fw - 20, h: rowH };
-    drawPixelBox(ctx, cardRect, row.isSelf ? '#2A3A63' : '#212940', {
-      borderColor: row.isSelf ? '#FACC15' : '#14161C',
+    const isSelf = (row as any).isSelf;
+    drawPixelBox(ctx, cardRect, isSelf ? '#2A3A63' : '#212940', {
+      borderColor: isSelf ? '#FACC15' : '#14161C',
       shadowOffset: 2,
     });
 
@@ -814,7 +752,7 @@ export function renderLeaderboard(
     );
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = row.isSelf ? '#FCD34D' : '#F8FAFC';
+    ctx.fillStyle = isSelf ? '#FCD34D' : '#F8FAFC';
     ctx.font = fontSpec(12.5, 800);
     ctx.fillText(row.name, cardRect.x + 78, cardRect.y + 22);
     ctx.fillStyle = '#94A3B8';

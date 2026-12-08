@@ -112,7 +112,6 @@ function buildFallbackLayout(frame: Rect, safeTop: number, safeBottom: number): 
       trainCabRect: relRect(trainCarriageRect, 0.920, 0.02, 0.074, 0.96),
       seatAreaRect: relRect(trainCarriageRect, 0.022, 0.26, 0.884, 0.68),
       attendantBarRect,
-      evictBtnRect: relRect(attendantBarRect, 0.715, 0.10, 0.272, 0.80),
       propsBarRect,
       propRects: [0, 1, 2, 3].map((idx) =>
         relRect(propsBarRect, idx * (pBtnWPct + pGapPct), 0, pBtnWPct, 1)
@@ -141,26 +140,19 @@ export function renderGameStage(
   ctx.fillStyle = bg;
   ctx.fillRect(fx, fy, fw, fh);
 
-  // Subtle screen shake offset for combo ejection / shout / hogger eviction
-  let shakeX = 0;
-  let shakeY = 0;
-  if (core.shakeTimeLeft > 0) {
-    const mag = core.shakeIntensity * Math.min(1, core.shakeTimeLeft / 0.2);
-    shakeX = Math.sin(core.clockTime * 72) * mag;
-    shakeY = Math.cos(core.clockTime * 59) * mag * 0.7;
-  }
-
+  // Screen shake is applied centrally at frame level in CanvasApp via ComboEffectOverlay.computeScreenShake
   ctx.save();
   ctx.beginPath();
   ctx.rect(fx, fy, fw, fh);
   ctx.clip();
-  ctx.translate(shakeX, shakeY);
 
   const { topHeaderZone, middleQueueZone, bottomDispatchZone } = layout;
+  const isEarlyOnboarding = core.isEarlyOnboardingLevel();
+  const isWarmup = core.isWarmupLevel();
 
   const defaultMegaAnchor = relPoint(bottomDispatchZone.attendantBarRect, 0.16, 0.15);
   const voiceAnchors: StageVoiceAnchors = {
-    megaphone: { cx: defaultMegaAnchor.x + shakeX, topY: defaultMegaAnchor.y + shakeY },
+    megaphone: { cx: defaultMegaAnchor.x, topY: defaultMegaAnchor.y },
     byPassengerId: new Map(),
     bySeatIndex: new Map(),
     byLanePos: new Map(),
@@ -189,17 +181,17 @@ export function renderGameStage(
 
   const timerRect = topHeaderZone.timerRect;
   const isUrgent = core.timeLeft !== null && core.timeLeft <= 10;
-  drawPixelBox(ctx, timerRect, isUrgent ? '#7F1D1D' : '#1E293B', {
-    borderColor: isUrgent ? '#F87171' : '#14161C',
-    shadowOffset: 1,
+  drawPixelBox(ctx, timerRect, isUrgent ? '#7F1D1D' : isWarmup ? '#172035' : '#1E293B', {
+    borderColor: isUrgent ? '#F87171' : isWarmup ? '#334155' : '#14161C',
+    shadowOffset: isWarmup ? 0 : 1,
     radius: 2,
   });
-  ctx.fillStyle = isUrgent ? '#FCA5A5' : '#F8FAFC';
+  ctx.fillStyle = isUrgent ? '#FCA5A5' : isWarmup ? '#94A3B8' : '#F8FAFC';
   ctx.font = fontSpec(11, 800, true);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    core.timeLeft === null ? '∞教学' : `${core.timeLeft}s`,
+    core.timeLeft === null ? '热身' : `${core.timeLeft}s`,
     timerRect.x + timerRect.w / 2,
     timerRect.y + timerRect.h / 2 + 0.5
   );
@@ -218,33 +210,38 @@ export function renderGameStage(
   hits.addButton('hud-mute', topHeaderZone.muteRect, () => core.toggleMute());
 
   const dialect = core.save.dialect ?? 'mandarin';
-  drawPixelButton(
-    ctx,
-    topHeaderZone.dialectRect,
-    DIALECT_LABELS[dialect],
-    '#1E3A8A',
-    hits.activePressId === 'hud-dialect',
-    {
-      fontSize: 9.5,
-      textColor: '#FEF08A',
-      icon: 'megaphone',
-      iconSize: Math.max(9, Math.round(topHeaderZone.dialectRect.h * 0.40)),
-    }
-  );
-  hits.addButton('hud-dialect', topHeaderZone.dialectRect, () => core.cycleDialect());
+  if (!isWarmup) {
+    drawPixelButton(
+      ctx,
+      topHeaderZone.dialectRect,
+      DIALECT_LABELS[dialect],
+      '#1E3A8A',
+      hits.activePressId === 'hud-dialect',
+      {
+        fontSize: 9.5,
+        textColor: '#FEF08A',
+        icon: 'megaphone',
+        iconSize: Math.max(9, Math.round(topHeaderZone.dialectRect.h * 0.40)),
+      }
+    );
+    hits.addButton('hud-dialect', topHeaderZone.dialectRect, () => core.cycleDialect());
+  }
 
-  // Dynamically sized Tickets Box anchored cleanly left of dialectRect
+  // Dynamically sized Tickets Box anchored cleanly left of dialectRect (hidden on Lv 1-2 warmup to reduce visual noise)
   const tickStr = `${core.save.tickets}`;
   ctx.font = fontSpec(10, 800, true);
   const tickNumW = ctx.measureText(tickStr).width;
   const minTickW = Math.round(topHeaderZone.rect.w * 0.115);
   const tickW = Math.max(minTickW, Math.ceil(tickNumW) + 21);
   const tickGap = Math.max(3, Math.round(topHeaderZone.rect.w * 0.010));
-  const tickX = topHeaderZone.dialectRect.x - tickW - tickGap;
+  const rightAnchorX = isWarmup ? topHeaderZone.muteRect.x : topHeaderZone.dialectRect.x;
+  const tickX = rightAnchorX - tickW - tickGap;
   const titleX = topHeaderZone.titleLeftX;
-  const titleMaxW = Math.max(40, tickX - titleX - tickGap);
+  const titleMaxW = isWarmup
+    ? Math.max(60, rightAnchorX - titleX - tickGap)
+    : Math.max(40, tickX - titleX - tickGap);
 
-  if (tickX > titleX + 40) {
+  if (!isWarmup && tickX > titleX + 40) {
     const tickBox: Rect = {
       x: tickX,
       y: topHeaderZone.pauseRect.y,
@@ -352,7 +349,7 @@ export function renderGameStage(
         ? core.swapFirstPick
           ? '请再点击第 2 位候车乘客完成换位'
           : '【挤一挤】点击中部队列任意第 1 位乘客'
-        : '【请下车】点击底部列车乘客请下车（霸座用广播）',
+        : '【请下车】点击顶部车厢乘客请回队尾，点霸座者直接广播轰飞！',
       tickerRect.x + tickerRect.w * 0.075,
       tickerRect.y + tickerRect.h * 0.52,
       tickerRect.w * 0.76
@@ -474,266 +471,7 @@ export function renderGameStage(
     );
   }
 
-  /* ==================== 3. 中部队列区 (MIDDLE QUEUE ZONE: 40.5% - 80%) ==================== */
-  const lanesPanel = middleQueueZone.panelRect;
-  drawPixelBox(ctx, lanesPanel, '#222C45', { borderWidth: 2, shadowOffset: 3, radius: 3 });
-
-  const subHdr = middleQueueZone.subHeaderRect;
-  ctx.fillStyle = '#93C5FD';
-  ctx.font = fontSpec(9.5, 800);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('站台候车队列 · 从上至下排队进顶端车厢', subHdr.x + 2, subHdr.y + subHdr.h * 0.5);
-
-  const waitingTotal = core.lanes.reduce((sum, col) => sum + col.length, 0);
-  if (core.surgePool.length > 0) {
-    const surgePill = relRect(subHdr, 0.72, 0.05, 0.28, 0.90);
-    drawPixelBox(ctx, surgePill, '#0369A1', { borderColor: '#38BDF8', shadowOffset: 1, radius: 2 });
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = fontSpec(9, 800, true);
-    ctx.textAlign = 'center';
-    ctx.fillText(`潮汐后备 ${core.surgePool.length}`, surgePill.x + surgePill.w / 2, surgePill.y + surgePill.h * 0.52);
-  } else {
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = fontSpec(9, 700, true);
-    ctx.textAlign = 'right';
-    ctx.fillText(`候车 ${waitingTotal}人`, subHdr.x + subHdr.w - 2, subHdr.y + subHdr.h * 0.5);
-  }
-
-  // Safety yellow-black hazard stripe at TOP edge of platform queue zone facing the train above
-  drawHazardStripes(ctx, middleQueueZone.hazardRect, '#FACC15', '#1E293B');
-
-  const tracksArea = middleQueueZone.tracksAreaRect;
-  const laneCount = Math.max(1, core.lanes.length);
-  const laneGapPct = 0.016;
-  const colWPct = (1 - laneGapPct * (laneCount - 1)) / laneCount;
-  const hasAnyOverflow = core.lanes.some((c) => c.length > 5);
-  const approxRowPx = 46;
-  const footerRatio = hasAnyOverflow ? 0.08 : 0.015;
-  const maxShowPerCol = Math.max(3, Math.min(5, Math.floor((tracksArea.h * (1 - footerRatio)) / approxRowPx)));
-  const finalHasOverflow = core.lanes.some((c) => c.length > maxShowPerCol);
-
-  core.lanes.forEach((col, laneIdx) => {
-    const trackRect = relRect(tracksArea, laneIdx * (colWPct + laneGapPct), 0, colWPct, 1);
-
-    ctx.fillStyle = '#172035';
-    ctx.fillRect(trackRect.x, trackRect.y, trackRect.w, trackRect.h);
-    ctx.strokeStyle = '#14161C';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(trackRect.x, trackRect.y, trackRect.w, trackRect.h);
-
-    const gateW = Math.min(26, Math.max(16, Math.round(trackRect.w * 0.28)));
-    const gateRect: Rect = {
-      x: Math.round(trackRect.x + trackRect.w / 2 - gateW / 2),
-      y: middleQueueZone.hazardRect.y - 1,
-      w: gateW,
-      h: middleQueueZone.hazardRect.h + 2,
-    };
-    ctx.fillStyle = '#0F172A';
-    ctx.fillRect(gateRect.x, gateRect.y, gateRect.w, gateRect.h);
-    ctx.strokeStyle = '#FACC15';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(gateRect.x, gateRect.y, gateRect.w, gateRect.h);
-    drawDownPixelChevron(
-      ctx,
-      gateRect.x + gateRect.w / 2,
-      gateRect.y + gateRect.h / 2,
-      col.length > 0 ? '#FACC15' : '#475569'
-    );
-
-    const isHintLane =
-      core.hintResult?.laneIndices?.includes(laneIdx) ||
-      (core.hintResult?.type === 'board' && core.hintResult.laneIndices?.[0] === laneIdx);
-    const boardable = core.canBoardLane(laneIdx);
-
-    const cardsArea = relRect(
-      trackRect,
-      0.038,
-      finalHasOverflow ? 0.014 : 0.014,
-      0.924,
-      finalHasOverflow ? 0.90 : 0.972
-    );
-    const visibleCount = Math.min(col.length, maxShowPerCol);
-    const rowHPct = 1 / Math.max(3, maxShowPerCol);
-    const cardGapPct = rowHPct * 0.075;
-
-    // 队列自上而下延伸：posIdx=0（可上车首排）在最顶部紧贴安全线，后续向下排
-    for (let posIdx = 0; posIdx < visibleCount; posIdx++) {
-      const p = col[posIdx];
-      const rowSlot = posIdx;
-      const cardRect = relRect(cardsArea, 0, rowSlot * rowHPct, 1, rowHPct - cardGapPct);
-      const isFront = posIdx === 0;
-      const isSwapPick =
-        core.swapFirstPick?.laneIdx === laneIdx && core.swapFirstPick?.posIdx === posIdx;
-      const isSwapMode = core.activePropMode === 'swap';
-      const canPairWithNext =
-        isFront &&
-        p.pairId &&
-        col[1]?.pairId === p.pairId &&
-        !(p.frozenClicksLeft ?? 0) &&
-        !(col[1]?.frozenClicksLeft ?? 0);
-
-      let cardBg = isFront ? '#FEF9C3' : '#334155';
-      if (p.role === 'hogger') cardBg = isFront ? '#7F1D1D' : '#451A1A';
-      else if (p.isVip) cardBg = isFront ? '#FEF08A' : '#422006';
-      else if ((p.frozenClicksLeft ?? 0) > 0) cardBg = '#164E63';
-      else if (p.subclassType === 'lovey_dovey_couple') cardBg = isFront ? '#FCE7F3' : '#4A1936';
-      else if (p.subclassType === 'sunglasses_kid') cardBg = isFront ? '#FFEDD5' : '#432010';
-      else if (p.subclassType === 'thermos_uncle') cardBg = isFront ? '#FEF3C7' : '#3F2E18';
-
-      const isCutInAlert =
-        core.cutInAlert !== null &&
-        (core.cutInAlert.passengerId === p.id ||
-          (core.cutInAlert.laneIdx === laneIdx && core.cutInAlert.posIdx === posIdx));
-      const alertBlink = isCutInAlert && Math.sin(core.clockTime * 16) > 0;
-
-      drawPixelBox(ctx, cardRect, cardBg, {
-        borderColor: isCutInAlert
-          ? (alertBlink ? '#EF4444' : '#FACC15')
-          : isSwapPick
-            ? '#34D399'
-            : isHintLane && isFront
-              ? '#C084FC'
-              : isFront && boardable
-                ? '#FACC15'
-                : '#14161C',
-        borderWidth: isCutInAlert || isSwapPick || (isHintLane && isFront) ? 2.5 : isFront ? 2 : 1,
-        shadowOffset: isFront ? 2 : 1,
-        radius: 2,
-      });
-
-      if (isHintLane && isFront) {
-        let hintStepTag = '建议上车';
-        if (core.hintResult?.type === 'board' && core.hintResult.laneIndices) {
-          const stepIdx = core.hintResult.laneIndices.indexOf(laneIdx);
-          if (stepIdx === 0) {
-            hintStepTag = core.hintResult.laneIndices.length > 1 ? '第1步·上车' : '建议上车';
-          } else if (stepIdx > 0) {
-            hintStepTag = `第${stepIdx + 1}步·上车`;
-          }
-        } else if (core.hintResult?.type === 'swap') {
-          hintStepTag = '建议换位';
-        }
-        drawNeonPixelHalo(ctx, cardRect, core.clockTime, {
-          theme: 'purple',
-          tag: hintStepTag,
-          showPointer: true,
-        });
-      } else if (isSwapPick) {
-        drawNeonPixelHalo(ctx, cardRect, core.clockTime, {
-          theme: 'emerald',
-          tag: '已选中',
-          showPointer: true,
-        });
-      }
-
-      if (isCutInAlert) {
-        const cutRect = relRect(cardRect, 0.03, -0.10, 0.45, 0.27);
-        ctx.fillStyle = '#DC2626';
-        ctx.fillRect(cutRect.x, cutRect.y, cutRect.w, cutRect.h);
-        ctx.strokeStyle = '#FEF08A';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(cutRect.x, cutRect.y, cutRect.w, cutRect.h);
-        drawPixelIcon(ctx, 'lightning', cutRect.x + cutRect.w * 0.22, cutRect.y + cutRect.h * 0.5, 9);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = fontSpec(7.5, 800);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('插队', cutRect.x + cutRect.w * 0.38, cutRect.y + cutRect.h * 0.52);
-      }
-
-      if (canPairWithNext) {
-        const bracketRect = relRect(cardRect, 0.93, 0.5, 0.055, 1.08);
-        ctx.fillStyle = '#F472B6';
-        ctx.fillRect(bracketRect.x, bracketRect.y, bracketRect.w, bracketRect.h);
-        ctx.fillRect(bracketRect.x - 3, bracketRect.y, 4, 2);
-        ctx.fillRect(bracketRect.x - 3, bracketRect.y + bracketRect.h - 2, 4, 2);
-      }
-
-      const spritePt = relPoint(cardRect, 0.27, 0.53);
-      const badgePt = relPoint(cardRect, 0.82, 0.23);
-      const spriteSize = Math.min(cardRect.h * 0.80, cardRect.w * 0.44);
-      drawPixelPassenger(ctx, p, spritePt.x, spritePt.y, spriteSize, core.clockTime);
-      drawOverheadBadge(ctx, p, badgePt.x, badgePt.y, true);
-
-      const tagIcon: PixelIconId | null =
-        (p.frozenClicksLeft ?? 0) > 0
-          ? 'snowflake'
-          : p.subclassType === 'thermos_uncle'
-            ? 'thermos'
-            : p.subclassType === 'sunglasses_kid'
-              ? 'sunglasses'
-              : p.subclassType === 'lovey_dovey_couple'
-                ? 'heart'
-                : null;
-      const tagText =
-        (p.frozenClicksLeft ?? 0) > 0
-          ? `冻${p.frozenClicksLeft}`
-          : p.isVip
-            ? `VIP${p.vipShiftSeconds ?? 5}s`
-            : p.role === 'hogger' || p.subclassType === 'seat_hogger'
-              ? '霸座'
-              : p.subclassType === 'thermos_uncle'
-                ? '大爷'
-                : p.subclassType === 'sunglasses_kid'
-                  ? p.role === 'cutter'
-                    ? `挤${p.cutterMovesLeft ?? 2}`
-                    : '熊孩'
-                  : p.subclassType === 'lovey_dovey_couple'
-                    ? '情侣'
-                    : p.role === 'cutter'
-                      ? `挤${p.cutterMovesLeft ?? 3}`
-                      : getPassengerSeatCost(p) === 2
-                        ? '占2座'
-                        : p.pairId
-                          ? '牵手'
-                          : SHORT_PROFESSION_LABELS[p.profession] ?? PROFESSIONS[p.profession].name.slice(0, 2);
-
-      const tagAnchor = relPoint(cardRect, 0.945, 0.82);
-      ctx.fillStyle = isFront && p.role !== 'hogger' && !(p.frozenClicksLeft ?? 0) ? '#1E293B' : '#E2E8F0';
-      ctx.font = fontSpec(8.5, 800);
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(tagText, tagAnchor.x, tagAnchor.y);
-      if (tagIcon) {
-        const tagW = ctx.measureText(tagText).width;
-        drawPixelIcon(ctx, tagIcon, tagAnchor.x - tagW - 5.5, tagAnchor.y, 8);
-      }
-
-      const laneAnchor: VoiceAnchorPoint = {
-        cx: spritePt.x + shakeX,
-        topY: cardRect.y + shakeY,
-      };
-      voiceAnchors.byPassengerId.set(p.id, laneAnchor);
-      voiceAnchors.byLanePos.set(`${laneIdx}:${posIdx}`, laneAnchor);
-
-      if (isSwapMode) {
-        hits.addButton(`swap-${laneIdx}-${posIdx}`, cardRect, () => core.selectForSwap(laneIdx, posIdx));
-      } else if (isFront) {
-        hits.addButton(`board-lane-${laneIdx}`, cardRect, () => core.boardFromLane(laneIdx));
-      }
-    }
-
-    if (col.length > visibleCount) {
-      const bottomOverflowPt = relPoint(trackRect, 0.5, 0.955);
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = fontSpec(9.5, 800, true);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`+${col.length - visibleCount} 排队`, bottomOverflowPt.x, bottomOverflowPt.y);
-    }
-
-    if (col.length === 0) {
-      const emptyPt = relPoint(trackRect, 0.5, 0.5);
-      ctx.fillStyle = '#475569';
-      ctx.font = fontSpec(10, 700);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('空道', emptyPt.x, emptyPt.y);
-    }
-  });
-
-  /* ==================== 3. 底部调度槽区 (BOTTOM DISPATCH ZONE: 62.5% - 98.5%) ==================== */
+  /* ==================== 2. 顶部列车调度槽区 (TOP TRAIN DOCK ZONE: 15% - 40%) ==================== */
   drawPixelBox(ctx, bottomDispatchZone.dockPanelRect, '#131A2C', {
     borderColor: '#2B3654',
     borderWidth: 1.5,
@@ -741,25 +479,24 @@ export function renderGameStage(
     radius: 4,
   });
 
-  // 3A. 列车调度槽 (Train Carriage Slots)
   const trainRect = bottomDispatchZone.trainCarriageRect;
   const seatAreaRect = bottomDispatchZone.seatAreaRect;
   const trainSlide = core.getTrainSlideOffset() * fw;
+  const trainBounceY = Math.round(core.carriageBounce);
   const modelId = core.save.equippedTrainModel ?? 'classic_blue';
   const model = TRAIN_MODELS[modelId] ?? TRAIN_MODELS.classic_blue;
   const decors = core.save.equippedDecorations ?? {};
   const usedSeatUnits = getUsedSeats(core.seats);
 
   ctx.save();
-  ctx.translate(trainSlide, 0);
+  ctx.translate(trainSlide, trainBounceY);
 
-  // Subtle rail line underneath live train carriage
+  // Subtle rail line underneath top train carriage
   ctx.fillStyle = '#0B1120';
   ctx.fillRect(trainRect.x + 2, trainRect.y + trainRect.h + 1, trainRect.w - 4, 3);
   ctx.fillStyle = '#64748B';
   ctx.fillRect(trainRect.x + 6, trainRect.y + trainRect.h + 2, trainRect.w - 12, 1);
 
-  // Model-specific roof silhouette details behind/above carriage hull
   if (modelId === 'retro_dawn') {
     ctx.strokeStyle = '#94A3B8';
     ctx.lineWidth = 1.8;
@@ -786,7 +523,6 @@ export function renderGameStage(
     radius: 4,
   });
 
-  // Header strip & driver cab (percentage coordinates)
   const tHdr = bottomDispatchZone.trainHeaderRect;
   const tCab = bottomDispatchZone.trainCabRect;
   ctx.fillStyle = model.headerBg;
@@ -799,19 +535,16 @@ export function renderGameStage(
   ctx.fillStyle = 'rgba(255,255,255,0.45)';
   ctx.fillRect(cabWin.x + 2, cabWin.y + 2, Math.max(2, cabWin.w * 0.35), Math.max(2, cabWin.h * 0.35));
 
-  // Model-specific live carriage liveries & signature headlights
   ctx.fillStyle = model.stripeColor;
   ctx.fillRect(trainRect.x + 3, trainRect.y + trainRect.h - 6, trainRect.w - 6, 3);
 
   if (modelId === 'retro_dawn') {
-    // Brass round cyclops lamp on cab
     const lamp = relRect(tCab, 0.24, 0.68, 0.52, 0.12);
     ctx.fillStyle = '#F59E0B';
     ctx.fillRect(lamp.x, lamp.y, lamp.w, lamp.h);
     ctx.fillStyle = '#FEF08A';
     ctx.fillRect(lamp.x + 2, lamp.y + 2, Math.max(2, lamp.w - 4), Math.max(2, lamp.h - 4));
   } else if (modelId === 'sakura_tram') {
-    // Cherry petals dotted along header rim
     ctx.fillStyle = '#F9A8D4';
     for (const pxPct of [0.38, 0.50, 0.62, 0.72]) {
       ctx.fillRect(Math.round(tHdr.x + tHdr.w * pxPct), tHdr.y + tHdr.h - 4, 4, 3);
@@ -857,7 +590,6 @@ export function renderGameStage(
     ctx.fillRect(trainRect.x + 2, trainRect.y + 2, trainRect.w - 4, trainRect.h - 4);
   }
 
-  // Prominent Equipped Decorations on Live Gameplay Train
   if (decors.side === 'side_neon') {
     const pulse = Math.sin(core.clockTime * 6) > 0;
     const sStripe = relRect(trainRect, 0.02, 0.94, 0.89, 0.05);
@@ -931,7 +663,11 @@ export function renderGameStage(
   ctx.font = fontSpec(10.5, 800);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${model.name} · 调度槽位`, tHdr.x + tHdr.w * 0.025, tHdr.y + tHdr.h * 0.52);
+  ctx.fillText(
+    isEarlyOnboarding ? '列车座位' : `${model.name} · 调度槽位`,
+    tHdr.x + tHdr.w * 0.025,
+    tHdr.y + tHdr.h * 0.52
+  );
   ctx.fillStyle = usedSeatUnits >= core.maxSeats ? '#FCA5A5' : '#FEF08A';
   ctx.font = fontSpec(10.5, 800, true);
   ctx.textAlign = 'right';
@@ -941,16 +677,40 @@ export function renderGameStage(
     tHdr.y + tHdr.h * 0.52
   );
 
-  // Seats Grid Container
   ctx.fillStyle = model.seatGridBg;
   ctx.fillRect(seatAreaRect.x, seatAreaRect.y, seatAreaRect.w, seatAreaRect.h);
   ctx.strokeStyle = '#14161C';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(seatAreaRect.x, seatAreaRect.y, seatAreaRect.w, seatAreaRect.h);
 
+  // Metro sliding door swipe-energy beam & glow during trio ejection
   if (core.doorOpen && core.alightingDest) {
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.25)';
+    const destHex = DESTINATIONS[core.alightingDest]?.hex ?? '#10B981';
+    const doorP = core.alightProgress;
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.28)';
     ctx.fillRect(seatAreaRect.x, seatAreaRect.y, seatAreaRect.w, seatAreaRect.h);
+
+    const beamY = seatAreaRect.y + Math.round(seatAreaRect.h * (1 - doorP));
+    ctx.fillStyle = destHex;
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(seatAreaRect.x + 2, beamY - 2, seatAreaRect.w - 4, 4);
+    ctx.globalAlpha = 1;
+
+    // Parting sliding door curtains at left & right edges
+    const doorSlideW = Math.round(seatAreaRect.w * 0.08 * (1 - doorP));
+    if (doorSlideW > 1) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.fillRect(seatAreaRect.x, seatAreaRect.y, doorSlideW, seatAreaRect.h);
+      ctx.fillRect(seatAreaRect.x + seatAreaRect.w - doorSlideW, seatAreaRect.y, doorSlideW, seatAreaRect.h);
+    }
+  }
+
+  // Count seated destinations to spotlight "2/3 almost ready!" pair anticipation
+  const seatDestCounts: Partial<Record<string, number>> = {};
+  for (const sp of core.seats) {
+    if (sp.role !== 'hogger' && sp.destination && !core.skippedStops.includes(sp.destination)) {
+      seatDestCounts[sp.destination] = (seatDestCounts[sp.destination] ?? 0) + 1;
+    }
   }
 
   const maxSeats = Math.max(1, core.maxSeats);
@@ -985,28 +745,83 @@ export function renderGameStage(
     const isAlighting = core.alightingIndices.includes(seatIdx);
     const isRemovable = core.activePropMode === 'remove';
     const isHogger = p.role === 'hogger';
+    const isPairReady =
+      !isAlighting &&
+      !isHogger &&
+      p.destination !== null &&
+      (seatDestCounts[p.destination] ?? 0) === 2;
+    const readyPulse = isPairReady && Math.sin(core.clockTime * 9) > 0;
+
+    // Boarding squash-and-stretch elastic landing
+    const boardRemain = core.seatBoardAnims[p.id] ?? 0;
+    let sx = 1;
+    let sy = 1;
+    if (boardRemain > 0) {
+      const bp = clamp01(1 - boardRemain / 0.24);
+      if (bp < 0.45) {
+        const k = bp / 0.45;
+        sx = 1.2 - 0.28 * k;
+        sy = 0.8 + 0.32 * k;
+      } else {
+        const k = (bp - 0.45) / 0.55;
+        sx = 0.92 + 0.08 * k;
+        sy = 1.12 - 0.12 * k;
+      }
+    } else if (isAlighting) {
+      sx = 0.86;
+      sy = 1.18;
+    }
 
     drawPixelBox(
       ctx,
       sr,
-      isAlighting ? '#DCFCE7' : isHogger ? '#451A1A' : '#F8FAFC',
+      isAlighting ? '#DCFCE7' : isHogger ? '#451A1A' : isPairReady ? '#FEFCE8' : '#F8FAFC',
       {
         borderColor: isHogger
-          ? '#EF4444'
+          ? isRemovable
+            ? '#FACC15'
+            : '#EF4444'
           : isRemovable
             ? '#FB923C'
             : isAlighting
               ? '#10B981'
-              : '#14161C',
-        borderWidth: isHogger || isRemovable ? 2.5 : 1.5,
+              : readyPulse
+                ? '#FACC15'
+                : '#14161C',
+        borderWidth: isHogger || isRemovable || readyPulse ? 2.5 : 1.5,
         shadowOffset: 1,
         radius: 2,
       }
     );
 
-    const floatY = isAlighting ? -sr.h * 0.42 * Math.sin(core.alightProgress * Math.PI) : 0;
+    // Expanding landing shock ring when passenger lands on seat
+    if (boardRemain > 0.08) {
+      const ringP = clamp01((0.24 - boardRemain) / 0.16);
+      ctx.save();
+      ctx.globalAlpha = (1 - ringP) * 0.7;
+      ctx.strokeStyle = isHogger ? '#EF4444' : '#38BDF8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(
+        sr.x - Math.round(ringP * 4),
+        sr.y - Math.round(ringP * 4),
+        sr.w + Math.round(ringP * 8),
+        sr.h + Math.round(ringP * 8)
+      );
+      ctx.restore();
+    }
+
+    const floatY = isAlighting ? -sr.h * 0.48 * Math.sin(core.alightProgress * Math.PI) : 0;
     const badgePt = relPoint(sr, 0.5, 0.16);
     const spritePt = relPoint(sr, 0.5, 0.62);
+    const pivotX = sr.x + sr.w / 2;
+    const pivotY = sr.y + sr.h * 0.78 + floatY;
+
+    ctx.save();
+    if (sx !== 1 || sy !== 1) {
+      ctx.translate(pivotX, pivotY);
+      ctx.scale(sx, sy);
+      ctx.translate(-pivotX, -pivotY);
+    }
     drawOverheadBadge(ctx, p, badgePt.x, badgePt.y + floatY, true);
     drawPixelPassenger(
       ctx,
@@ -1016,6 +831,7 @@ export function renderGameStage(
       Math.min(sr.h * 0.62, sr.w * 0.86),
       core.clockTime
     );
+    ctx.restore();
 
     if (isHogger) {
       const strip = relRect(sr, 0.04, 0.83, 0.92, 0.15);
@@ -1025,7 +841,7 @@ export function renderGameStage(
       ctx.font = fontSpec(7.5, 800);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('需广播', strip.x + strip.w / 2, strip.y + strip.h / 2 + 0.5);
+      ctx.fillText('用请下车', strip.x + strip.w / 2, strip.y + strip.h / 2 + 0.5);
     } else if (cost === 2) {
       const strip = relRect(sr, 0.04, 0.83, 0.92, 0.15);
       ctx.fillStyle = '#1D4ED8';
@@ -1038,39 +854,71 @@ export function renderGameStage(
     }
 
     const seatAnchor: VoiceAnchorPoint = {
-      cx: sr.x + sr.w / 2 + trainSlide + shakeX,
-      topY: sr.y + shakeY,
+      cx: sr.x + sr.w / 2 + trainSlide,
+      topY: sr.y + trainBounceY,
     };
     voiceAnchors.byPassengerId.set(p.id, seatAnchor);
     voiceAnchors.bySeatIndex.set(seatIdx, seatAnchor);
 
     if (isRemovable) {
-      hits.addButton(`seat-remove-${seatIdx}`, sr, () => core.selectSeatToRemove(seatIdx));
+      hits.addButton(
+        `seat-remove-${seatIdx}`,
+        { x: sr.x - 3, y: sr.y - 3, w: sr.w + 6, h: sr.h + 6 },
+        () => core.selectSeatToRemove(seatIdx)
+      );
+    }
+
+    if (core.hintResult?.type === 'remove' && core.hintResult.seatIndex === seatIdx) {
+      drawNeonPixelHalo(ctx, sr, core.clockTime, {
+        theme: 'gold',
+        tag: '建议请下车',
+        showPointer: true,
+      });
     }
 
     unitCursor += cost;
   });
 
-  // Ejection particles
+  // Expressive pixel eject particles (flying pixel passengers, spinning gold coins, 4-point star sparks)
   for (const pt of core.ejectParticles) {
     const px = trainRect.x + pt.x * trainRect.w;
     const py = trainRect.y + pt.y * trainRect.h;
     ctx.save();
     ctx.globalAlpha = clamp01(pt.life / pt.maxLife);
+    ctx.translate(px, py);
+    if (pt.rot) ctx.rotate(pt.rot);
     if (pt.kind === 'passenger') {
+      const s = pt.size;
+      // Flying mini pixel silhouette with arms raised!
+      ctx.fillStyle = '#14161C';
+      ctx.fillRect(-Math.round(s * 0.35) - 1, -Math.round(s * 0.5) - 1, Math.round(s * 0.7) + 2, s + 2);
+      ctx.fillStyle = '#FCD5B5';
+      ctx.fillRect(-Math.round(s * 0.22), -Math.round(s * 0.45), Math.round(s * 0.44), Math.round(s * 0.34));
       ctx.fillStyle = pt.color;
-      ctx.fillRect(px - pt.size / 2, py - pt.size / 2, pt.size, pt.size);
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(px - pt.size / 2, py - pt.size / 2, pt.size, pt.size);
+      ctx.fillRect(-Math.round(s * 0.28), -Math.round(s * 0.08), Math.round(s * 0.56), Math.round(s * 0.44));
+      ctx.fillStyle = '#FEF08A';
+      ctx.fillRect(-Math.round(s * 0.42), -Math.round(s * 0.24), Math.round(s * 0.16), Math.round(s * 0.22));
+      ctx.fillRect(Math.round(s * 0.26), -Math.round(s * 0.24), Math.round(s * 0.16), Math.round(s * 0.22));
+    } else if (pt.kind === 'spark') {
+      const sz = pt.size;
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(-sz, -1, sz * 2, 2);
+      ctx.fillRect(-1, -sz, 2, sz * 2);
+    } else if (pt.kind === 'coin') {
+      const sz = pt.size;
+      ctx.fillStyle = '#14161C';
+      ctx.fillRect(-sz * 0.6 - 1, -sz * 0.6 - 1, sz * 1.2 + 2, sz * 1.2 + 2);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(-sz * 0.6, -sz * 0.6, sz * 1.2, sz * 1.2);
+      ctx.fillStyle = '#FEF9C3';
+      ctx.fillRect(-sz * 0.3, -sz * 0.3, sz * 0.5, sz * 0.5);
     } else {
       ctx.fillStyle = pt.color;
-      ctx.fillRect(px - pt.size / 2, py - pt.size / 2, pt.size, pt.size);
+      ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size);
     }
     ctx.restore();
   }
 
-  // Combo burst stamp
   if (core.comboStamp) {
     const stampRect = relRect(trainRect, 0.18, -0.04, 0.64, 0.22);
     drawPixelBox(ctx, stampRect, '#DC2626', { borderColor: '#FACC15', borderWidth: 2, shadowOffset: 2 });
@@ -1083,39 +931,14 @@ export function renderGameStage(
 
   ctx.restore(); // end train slide
 
-  // 3B. 站务广播驱逐条 (Attendant Megaphone Bar)
+  // 2B. 站务方言广播演出条 (Attendant Dialect Broadcast Bar — 位于车厢和候车隔离线之间，专职方言演出)
   const uncleRect = bottomDispatchZone.attendantBarRect;
-  const evictRect = bottomDispatchZone.evictBtnRect;
-  drawPixelBox(ctx, uncleRect, '#1E293B', { borderColor: '#475569', shadowOffset: 2, radius: 3 });
-
-  const seatedHoggerCount = core.getSeatedHoggerCount();
-  const evictReady = seatedHoggerCount > 0 && core.broadcastEvictLeft > 0;
-  const evictPulse = evictReady && Math.sin(core.clockTime * 9) > 0;
-  const evictDisabled = core.broadcastEvictLeft <= 0;
-
-  drawPixelButton(
-    ctx,
-    evictRect,
-    '广播驱逐',
-    evictReady ? (evictPulse ? '#EF4444' : '#DC2626') : '#334155',
-    hits.activePressId === 'skill-broadcast-evict',
-    {
-      fontSize: 10,
-      icon: 'megaphone',
-      iconSize: 11,
-      subLabel:
-        core.broadcastEvictLeft <= 0
-          ? '次数已尽'
-          : seatedHoggerCount > 0
-            ? `驱逐×${seatedHoggerCount} (剩${core.broadcastEvictLeft})`
-            : `待命 · 剩${core.broadcastEvictLeft}`,
-      disabled: evictDisabled,
-      ringColor: evictReady ? '#FACC15' : undefined,
-    }
-  );
-  if (!evictDisabled || seatedHoggerCount > 0) {
-    hits.addButton('skill-broadcast-evict', evictRect, () => core.activateBroadcastEvict());
-  }
+  const hasSeatedHogger = core.getSeatedHoggerCount() > 0;
+  drawPixelBox(ctx, uncleRect, isEarlyOnboarding ? '#172035' : '#1E293B', {
+    borderColor: hasSeatedHogger ? '#F59E0B' : isEarlyOnboarding ? '#334155' : '#475569',
+    shadowOffset: isEarlyOnboarding ? 1 : 2,
+    radius: 3,
+  });
 
   const portraitPt = relPoint(uncleRect, 0.062, 0.54);
   drawPixelPassenger(
@@ -1129,8 +952,8 @@ export function renderGameStage(
 
   const megaAnchorPt = relPoint(uncleRect, 0.16, 0.0);
   voiceAnchors.megaphone = {
-    cx: megaAnchorPt.x + shakeX,
-    topY: megaAnchorPt.y + shakeY,
+    cx: megaAnchorPt.x,
+    topY: megaAnchorPt.y,
   };
 
   const megaIconPt = relPoint(uncleRect, 0.135, 0.30);
@@ -1139,25 +962,368 @@ export function renderGameStage(
   const quoteText =
     core.activeVoiceBubble?.text ??
     core.attendantQuote?.text ??
-    '站务大叔：点击中部黄框首排进调度槽，凑齐三人立刻喷射下车！';
+    (hasSeatedHogger
+      ? '站务大叔：发现霸座者！点底部【请下车】选中他直接广播轰飞！'
+      : isEarlyOnboarding
+        ? '站务大叔：点下方黄框队首进车厢，凑齐 3 个同站乘客立刻发车！'
+        : '站务大叔：点击中部黄框首排进调度槽，凑齐三人立刻喷射下车！');
   drawPixelIcon(ctx, 'megaphone', megaIconPt.x, megaIconPt.y, 11);
   ctx.fillStyle = '#FCD34D';
   ctx.font = fontSpec(9.5, 800);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`${DIALECT_LABELS[dialect]}广播`, labelPt.x, labelPt.y);
+  ctx.fillText(
+    isWarmup ? '站务指引' : `${DIALECT_LABELS[dialect]}广播`,
+    labelPt.x,
+    labelPt.y
+  );
 
-  ctx.fillStyle = '#F8FAFC';
+  // 右上角像素声波律动指示器 + 轻触播报提示（前5关静默时保持视觉降噪）
+  const isSpeaking = core.activeVoiceBubble !== null || core.attendantQuote !== null;
+  if (!isEarlyOnboarding || isSpeaking) {
+    const waveX = uncleRect.x + uncleRect.w - 64;
+    const waveY = uncleRect.y + Math.round(uncleRect.h * 0.28);
+    for (let b = 0; b < 4; b++) {
+      const barH = isSpeaking
+        ? 3 + Math.round((Math.sin(core.clockTime * 14 + b * 1.4) + 1) * 3.5)
+        : 3 + (b % 2) * 2;
+      ctx.fillStyle = isSpeaking ? '#FACC15' : '#64748B';
+      ctx.fillRect(waveX + b * 4, waveY - Math.round(barH / 2), 2, barH);
+    }
+    if (!isEarlyOnboarding) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = fontSpec(8.5, 700);
+      ctx.textAlign = 'right';
+      ctx.fillText('点此喊话', uncleRect.x + uncleRect.w - 10, waveY);
+    }
+  }
+
+  ctx.fillStyle = isEarlyOnboarding ? '#E2E8F0' : '#F8FAFC';
   ctx.font = fontSpec(10.5, 700);
+  ctx.textAlign = 'left';
   drawTextEllipsis(
     ctx,
     quoteText,
     quotePt.x,
     quotePt.y,
-    Math.max(60, evictRect.x - quotePt.x - 8)
+    Math.max(120, uncleRect.x + uncleRect.w - quotePt.x - 12)
+  );
+  hits.addButton('attendant-broadcast-bar', uncleRect, () => {
+    core.broadcastUncle('board', { force: true });
+  });
+
+  /* ==================== 3. 中部队列区 (MIDDLE QUEUE ZONE: 43.5% - 80%) ==================== */
+  const lanesPanel = middleQueueZone.panelRect;
+  drawPixelBox(ctx, lanesPanel, '#222C45', { borderWidth: 2, shadowOffset: 3, radius: 3 });
+
+  const subHdr = middleQueueZone.subHeaderRect;
+  ctx.fillStyle = '#93C5FD';
+  ctx.font = fontSpec(9.5, 800);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    isEarlyOnboarding ? '点亮黄框队首上车' : '站台候车队列 · 从上至下排队进顶端车厢',
+    subHdr.x + 2,
+    subHdr.y + subHdr.h * 0.5
   );
 
-  // 3C. 底部道具调度槽 (Bottom 4 Props Bar)
+  const waitingTotal = core.lanes.reduce((sum, col) => sum + col.length, 0);
+  if (core.surgePool.length > 0) {
+    const surgePill = relRect(subHdr, 0.72, 0.05, 0.28, 0.90);
+    drawPixelBox(ctx, surgePill, '#0369A1', { borderColor: '#38BDF8', shadowOffset: 1, radius: 2 });
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = fontSpec(9, 800, true);
+    ctx.textAlign = 'center';
+    ctx.fillText(`潮汐后备 ${core.surgePool.length}`, surgePill.x + surgePill.w / 2, surgePill.y + surgePill.h * 0.52);
+  } else if (!isWarmup) {
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = fontSpec(9, 700, true);
+    ctx.textAlign = 'right';
+    ctx.fillText(`候车 ${waitingTotal}人`, subHdr.x + subHdr.w - 2, subHdr.y + subHdr.h * 0.5);
+  }
+
+  // Safety yellow-black hazard stripe at TOP edge of platform queue zone facing the train above
+  drawHazardStripes(ctx, middleQueueZone.hazardRect, '#FACC15', '#1E293B');
+
+  const tracksArea = middleQueueZone.tracksAreaRect;
+  const laneCount = Math.max(1, core.lanes.length);
+  const laneGapPct = 0.016;
+  const colWPct = (1 - laneGapPct * (laneCount - 1)) / laneCount;
+  const hasAnyOverflow = core.lanes.some((c) => c.length > 5);
+  const approxRowPx = 46;
+  const footerRatio = hasAnyOverflow ? 0.08 : 0.015;
+  const maxShowPerCol = Math.max(3, Math.min(5, Math.floor((tracksArea.h * (1 - footerRatio)) / approxRowPx)));
+  const finalHasOverflow = core.lanes.some((c) => c.length > maxShowPerCol);
+
+  core.lanes.forEach((col, laneIdx) => {
+    const trackRect = relRect(tracksArea, laneIdx * (colWPct + laneGapPct), 0, colWPct, 1);
+
+    ctx.fillStyle = '#172035';
+    ctx.fillRect(trackRect.x, trackRect.y, trackRect.w, trackRect.h);
+    ctx.strokeStyle = '#14161C';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(trackRect.x, trackRect.y, trackRect.w, trackRect.h);
+
+    const gateW = Math.min(26, Math.max(16, Math.round(trackRect.w * 0.28)));
+    const gateRect: Rect = {
+      x: Math.round(trackRect.x + trackRect.w / 2 - gateW / 2),
+      y: middleQueueZone.hazardRect.y - 1,
+      w: gateW,
+      h: middleQueueZone.hazardRect.h + 2,
+    };
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(gateRect.x, gateRect.y, gateRect.w, gateRect.h);
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(gateRect.x, gateRect.y, gateRect.w, gateRect.h);
+    drawDownPixelChevron(
+      ctx,
+      gateRect.x + gateRect.w / 2,
+      gateRect.y + gateRect.h / 2,
+      col.length > 0 ? '#FACC15' : '#475569'
+    );
+
+    const isHintLane =
+      core.hintResult?.laneIndices?.includes(laneIdx) ||
+      (core.hintResult?.type === 'board' && core.hintResult.laneIndices?.[0] === laneIdx);
+    const boardable = core.canBoardLane(laneIdx);
+
+    const cardsArea = relRect(
+      trackRect,
+      0.038,
+      0.014,
+      0.924,
+      finalHasOverflow ? 0.90 : 0.972
+    );
+    const visibleCount = Math.min(col.length, maxShowPerCol);
+    const rowHPct = 1 / Math.max(3, maxShowPerCol);
+    const cardGapPct = rowHPct * 0.075;
+    const stepRemain = core.laneStepAnims[laneIdx] ?? 0;
+    const stepShiftY =
+      stepRemain > 0 ? Math.round(cardsArea.h * rowHPct * 0.48 * (stepRemain / 0.16)) : 0;
+
+    const isSwapMode = core.activePropMode === 'swap';
+    const lanePadX = Math.max(2, Math.floor((tracksArea.w * laneGapPct) * 0.45));
+    const gateTopY = middleQueueZone.hazardRect.y - 2;
+    const laneBoardHitRect: Rect = {
+      x: trackRect.x - lanePadX,
+      y: gateTopY,
+      w: trackRect.w + lanePadX * 2,
+      h: trackRect.y + trackRect.h - gateTopY,
+    };
+    const isLanePressed = !isSwapMode && hits.activePressId === `board-lane-${laneIdx}`;
+
+    if (!isSwapMode && col.length > 0) {
+      hits.addButton(`board-lane-${laneIdx}`, laneBoardHitRect, () => core.boardFromLane(laneIdx));
+    }
+
+    // 队列自上而下延伸：posIdx=0（可上车首排）在最顶部紧贴安全线，后续向下排
+    for (let posIdx = 0; posIdx < visibleCount; posIdx++) {
+      const p = col[posIdx];
+      const rowSlot = posIdx;
+      const rawCardRect = relRect(cardsArea, 0, rowSlot * rowHPct, 1, rowHPct - cardGapPct);
+      const pressOffsetY = posIdx === 0 && isLanePressed ? 1.5 : 0;
+      const slideOffsetY = stepShiftY;
+      const cardRect: Rect =
+        pressOffsetY > 0 || slideOffsetY > 0
+          ? { ...rawCardRect, y: Math.round(rawCardRect.y + pressOffsetY + slideOffsetY) }
+          : rawCardRect;
+      const isFront = posIdx === 0;
+      const isSwapPick =
+        core.swapFirstPick?.laneIdx === laneIdx && core.swapFirstPick?.posIdx === posIdx;
+      const canPairWithNext =
+        isFront &&
+        p.pairId &&
+        col[1]?.pairId === p.pairId &&
+        !(p.frozenClicksLeft ?? 0) &&
+        !(col[1]?.frozenClicksLeft ?? 0);
+
+      let cardBg = isFront ? '#FEF9C3' : isEarlyOnboarding ? '#243049' : '#334155';
+      if (p.role === 'hogger') cardBg = isFront ? '#7F1D1D' : '#451A1A';
+      else if (p.isVip) cardBg = isFront ? '#FEF08A' : '#422006';
+      else if ((p.frozenClicksLeft ?? 0) > 0) cardBg = '#164E63';
+      else if (!isEarlyOnboarding) {
+        if (p.subclassType === 'lovey_dovey_couple') cardBg = isFront ? '#FCE7F3' : '#4A1936';
+        else if (p.subclassType === 'sunglasses_kid') cardBg = isFront ? '#FFEDD5' : '#432010';
+        else if (p.subclassType === 'thermos_uncle') cardBg = isFront ? '#FEF3C7' : '#3F2E18';
+      }
+
+      const isCutInAlert =
+        core.cutInAlert !== null &&
+        (core.cutInAlert.passengerId === p.id ||
+          (core.cutInAlert.laneIdx === laneIdx && core.cutInAlert.posIdx === posIdx));
+      const alertBlink = isCutInAlert && Math.sin(core.clockTime * 16) > 0;
+
+      ctx.save();
+      if (isEarlyOnboarding && posIdx >= 2 && !isSwapMode && !isCutInAlert) {
+        ctx.globalAlpha = 0.84;
+      }
+
+      drawPixelBox(ctx, cardRect, cardBg, {
+        borderColor: isCutInAlert
+          ? (alertBlink ? '#EF4444' : '#FACC15')
+          : isSwapPick
+            ? '#34D399'
+            : isHintLane && isFront
+              ? '#C084FC'
+              : isFront && boardable
+                ? '#FACC15'
+                : '#14161C',
+        borderWidth: isCutInAlert || isSwapPick || (isHintLane && isFront) ? 2.5 : isFront ? 2 : 1,
+        shadowOffset: isFront ? (isLanePressed ? 1 : 2) : isEarlyOnboarding ? 0 : 1,
+        radius: 2,
+      });
+
+      if (isHintLane && isFront) {
+        let hintStepTag = '建议上车';
+        if (core.hintResult?.type === 'board' && core.hintResult.laneIndices) {
+          const stepIdx = core.hintResult.laneIndices.indexOf(laneIdx);
+          if (stepIdx === 0) {
+            hintStepTag = core.hintResult.laneIndices.length > 1 ? '第1步·上车' : '建议上车';
+          } else if (stepIdx > 0) {
+            hintStepTag = `第${stepIdx + 1}步·上车`;
+          }
+        } else if (core.hintResult?.type === 'swap') {
+          hintStepTag = '建议换位';
+        }
+        drawNeonPixelHalo(ctx, cardRect, core.clockTime, {
+          theme: 'purple',
+          tag: hintStepTag,
+          showPointer: true,
+        });
+      } else if (isSwapPick) {
+        drawNeonPixelHalo(ctx, cardRect, core.clockTime, {
+          theme: 'emerald',
+          tag: '已选中',
+          showPointer: true,
+        });
+      }
+
+      if (isCutInAlert) {
+        const cutRect = relRect(cardRect, 0.03, -0.10, 0.45, 0.27);
+        ctx.fillStyle = '#DC2626';
+        ctx.fillRect(cutRect.x, cutRect.y, cutRect.w, cutRect.h);
+        ctx.strokeStyle = '#FEF08A';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cutRect.x, cutRect.y, cutRect.w, cutRect.h);
+        drawPixelIcon(ctx, 'lightning', cutRect.x + cutRect.w * 0.22, cutRect.y + cutRect.h * 0.5, 9);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = fontSpec(7.5, 800);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('插队', cutRect.x + cutRect.w * 0.38, cutRect.y + cutRect.h * 0.52);
+      }
+
+      if (canPairWithNext) {
+        const bracketRect = relRect(cardRect, 0.93, 0.5, 0.055, 1.08);
+        ctx.fillStyle = '#F472B6';
+        ctx.fillRect(bracketRect.x, bracketRect.y, bracketRect.w, bracketRect.h);
+        ctx.fillRect(bracketRect.x - 3, bracketRect.y, 4, 2);
+        ctx.fillRect(bracketRect.x - 3, bracketRect.y + bracketRect.h - 2, 4, 2);
+      }
+
+      const hasActiveMechanicTag =
+        (p.frozenClicksLeft ?? 0) > 0 ||
+        Boolean(p.isVip) ||
+        p.role === 'hogger' ||
+        p.subclassType === 'seat_hogger' ||
+        p.role === 'cutter' ||
+        getPassengerSeatCost(p) === 2 ||
+        Boolean(p.pairId);
+
+      const spritePt = relPoint(cardRect, 0.27, 0.53);
+      const badgePt =
+        isEarlyOnboarding && isFront
+          ? relPoint(cardRect, 0.78, hasActiveMechanicTag ? 0.35 : 0.46)
+          : relPoint(cardRect, 0.82, 0.23);
+      const spriteSize = Math.min(cardRect.h * 0.80, cardRect.w * 0.44);
+      drawPixelPassenger(ctx, p, spritePt.x, spritePt.y, spriteSize, core.clockTime);
+      drawOverheadBadge(ctx, p, badgePt.x, badgePt.y, !(isEarlyOnboarding && isFront));
+
+      if (!isEarlyOnboarding || hasActiveMechanicTag) {
+        const tagIcon: PixelIconId | null =
+          (p.frozenClicksLeft ?? 0) > 0
+            ? 'snowflake'
+            : p.subclassType === 'thermos_uncle' && !isEarlyOnboarding
+              ? 'thermos'
+              : p.subclassType === 'sunglasses_kid' && !isEarlyOnboarding
+                ? 'sunglasses'
+                : p.subclassType === 'lovey_dovey_couple' && !isEarlyOnboarding
+                  ? 'heart'
+                  : null;
+        const tagText =
+          (p.frozenClicksLeft ?? 0) > 0
+            ? `冻${p.frozenClicksLeft}`
+            : p.isVip
+              ? `VIP${p.vipShiftSeconds ?? 5}s`
+              : p.role === 'hogger' || p.subclassType === 'seat_hogger'
+                ? '霸座'
+                : p.subclassType === 'thermos_uncle'
+                  ? '大爷'
+                  : p.subclassType === 'sunglasses_kid'
+                    ? p.role === 'cutter'
+                      ? `挤${p.cutterMovesLeft ?? 2}`
+                      : '熊孩'
+                    : p.subclassType === 'lovey_dovey_couple'
+                      ? '情侣'
+                      : p.role === 'cutter'
+                        ? `挤${p.cutterMovesLeft ?? 3}`
+                        : getPassengerSeatCost(p) === 2
+                          ? '占2座'
+                          : p.pairId
+                            ? '牵手'
+                            : SHORT_PROFESSION_LABELS[p.profession] ?? PROFESSIONS[p.profession].name.slice(0, 2);
+
+        const tagAnchor = relPoint(cardRect, 0.945, 0.82);
+        ctx.fillStyle = isFront && p.role !== 'hogger' && !(p.frozenClicksLeft ?? 0) ? '#1E293B' : '#E2E8F0';
+        ctx.font = fontSpec(8.5, 800);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tagText, tagAnchor.x, tagAnchor.y);
+        if (tagIcon) {
+          const tagW = ctx.measureText(tagText).width;
+          drawPixelIcon(ctx, tagIcon, tagAnchor.x - tagW - 5.5, tagAnchor.y, 8);
+        }
+      }
+
+      ctx.restore();
+
+      const laneAnchor: VoiceAnchorPoint = {
+        cx: spritePt.x,
+        topY: cardRect.y,
+      };
+      voiceAnchors.byPassengerId.set(p.id, laneAnchor);
+      voiceAnchors.byLanePos.set(`${laneIdx}:${posIdx}`, laneAnchor);
+
+      if (isSwapMode) {
+        hits.addButton(
+          `swap-${laneIdx}-${posIdx}`,
+          { x: cardRect.x - 2, y: cardRect.y - 2, w: cardRect.w + 4, h: cardRect.h + 4 },
+          () => core.selectForSwap(laneIdx, posIdx)
+        );
+      }
+    }
+
+    if (col.length > visibleCount) {
+      const bottomOverflowPt = relPoint(trackRect, 0.5, 0.955);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = fontSpec(9.5, 800, true);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`+${col.length - visibleCount} 排队`, bottomOverflowPt.x, bottomOverflowPt.y);
+    }
+
+    if (col.length === 0) {
+      const emptyPt = relPoint(trackRect, 0.5, 0.5);
+      ctx.fillStyle = '#475569';
+      ctx.font = fontSpec(10, 700);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('空道', emptyPt.x, emptyPt.y);
+    }
+  });
+
+  /* ==================== 3C. 底部道具调度槽 (Bottom 4 Props Bar) ==================== */
   const propSpecs: Array<{
     id: 'swap' | 'remove' | 'shout' | 'hint';
     label: string;
@@ -1202,23 +1368,51 @@ export function renderGameStage(
 
   propSpecs.forEach((ps, idx) => {
     const pr = bottomDispatchZone.propRects[idx];
+    const propUnlockedForStage =
+      core.isEndless ||
+      ps.id === 'hint' ||
+      (ps.id === 'swap' && core.currentLevelId >= 2) ||
+      (ps.id === 'remove' && core.currentLevelId >= 6) ||
+      (ps.id === 'shout' && core.currentLevelId >= 7);
+    const canRefillViaAd =
+      ps.count <= 0 && Boolean(core.currentLevel.allowSimulatedAd) && propUnlockedForStage;
+    const isLockedEarly = ps.count <= 0 && !canRefillViaAd && isEarlyOnboarding;
     const isActive = core.activePropMode === ps.id;
-    const isPressed = hits.activePressId === `prop-${ps.id}` && !ps.disabled;
+    const isPressed = hits.activePressId === `prop-${ps.id}` && (!ps.disabled || canRefillViaAd);
     const dy = isPressed ? 2 : 0;
     const drawPr: Rect = { x: pr.x, y: pr.y + dy, w: pr.w, h: pr.h };
-    const countStr = ps.count >= 50 ? '∞ 免费' : `剩 ${ps.count}`;
+    const countStr = canRefillViaAd
+      ? '免费 +1'
+      : isLockedEarly
+        ? '后续解锁'
+        : ps.count >= 50
+          ? '∞ 免费'
+          : `剩 ${ps.count}`;
 
     ctx.save();
-    if (ps.disabled) ctx.globalAlpha = 0.52;
+    if (isLockedEarly) ctx.globalAlpha = 0.24;
+    else if (ps.disabled && !canRefillViaAd) ctx.globalAlpha = 0.52;
 
-    drawPixelBox(ctx, drawPr, '#1B253E', {
-      borderColor: isActive ? '#FACC15' : ps.bg,
-      borderWidth: isActive ? 2.5 : 2,
-      shadowOffset: ps.disabled ? 1 : isPressed ? 1 : 3,
+    const hoggerPulse =
+      ps.id === 'remove' && hasSeatedHogger && !ps.disabled && Math.sin(core.clockTime * 8) > 0;
+    const refillHighlight = canRefillViaAd && ps.id === 'remove' && hasSeatedHogger;
+
+    drawPixelBox(ctx, drawPr, isLockedEarly ? '#121828' : '#1B253E', {
+      borderColor: isActive
+        ? '#FACC15'
+        : hoggerPulse || refillHighlight
+          ? '#FACC15'
+          : canRefillViaAd
+            ? '#F59E0B'
+            : isLockedEarly
+              ? '#334155'
+              : ps.bg,
+      borderWidth: isActive || hoggerPulse || refillHighlight ? 2.5 : isLockedEarly ? 1.5 : 2,
+      shadowOffset: isLockedEarly || (ps.disabled && !canRefillViaAd) ? 1 : isPressed ? 1 : 3,
       radius: 3,
     });
     // Colored top header strip matching prop theme
-    ctx.fillStyle = ps.bg;
+    ctx.fillStyle = canRefillViaAd ? '#D97706' : isLockedEarly ? '#334155' : ps.bg;
     ctx.fillRect(drawPr.x + 2, drawPr.y + 2, Math.max(4, drawPr.w - 4), 4);
 
     // Dark recessed frame with large, instantly readable procedural prop icon
@@ -1231,7 +1425,7 @@ export function renderGameStage(
       h: badgeH,
     };
     drawPixelBox(ctx, badgeRect, '#0F172A', {
-      borderColor: ps.bg,
+      borderColor: canRefillViaAd ? '#F59E0B' : isLockedEarly ? '#334155' : ps.bg,
       borderWidth: 1.5,
       shadowOffset: 0,
       radius: 2,
@@ -1244,26 +1438,38 @@ export function renderGameStage(
       Math.max(16, Math.min(24, badgeH - 4))
     );
 
+    if (canRefillViaAd) {
+      drawPixelIcon(ctx, 'tv_ad', drawPr.x + drawPr.w - 10, drawPr.y + 13, 10);
+    }
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = isLockedEarly ? '#94A3B8' : '#FFFFFF';
     ctx.font = fontSpec(10, 800);
     ctx.fillText(ps.label, drawPr.x + drawPr.w / 2, drawPr.y + drawPr.h * 0.72, drawPr.w - 6);
 
-    ctx.fillStyle = ps.count >= 50 ? '#34D399' : '#CBD5E1';
-    ctx.font = fontSpec(8.5, 700, true);
+    ctx.fillStyle = canRefillViaAd
+      ? '#FDE047'
+      : isLockedEarly
+        ? '#64748B'
+        : ps.count >= 50
+          ? '#34D399'
+          : '#CBD5E1';
+    ctx.font = fontSpec(8.5, canRefillViaAd ? 800 : 700, true);
     ctx.fillText(countStr, drawPr.x + drawPr.w / 2, drawPr.y + drawPr.h * 0.90, drawPr.w - 6);
 
     ctx.restore();
-    if (!ps.disabled) {
+    if (canRefillViaAd) {
+      hits.addButton(`prop-${ps.id}`, pr, () => core.watchPropRefillAd(ps.id));
+    } else if (!ps.disabled) {
       hits.addButton(`prop-${ps.id}`, pr, () => core.activateProp(ps.id));
     }
   });
 
   /* ==================== 4. BROADCAST EVICT MEGAPHONE SHOCKWAVES & HOGGER BLAST ==================== */
   if (core.broadcastShockwaves.length > 0) {
-    const megaCx = evictRect.x + evictRect.w * 0.18;
-    const megaCy = evictRect.y + evictRect.h * 0.5;
+    const megaCx = megaIconPt.x;
+    const megaCy = megaIconPt.y;
 
     const blast = core.evictedHoggerBlast;
     const bMax = Math.max(1, blast?.maxSeatsSnapshot ?? core.maxSeats);
@@ -1428,10 +1634,97 @@ export function renderGameStage(
       ctx.font = fontSpec(11, 800);
       ctx.textAlign = 'center';
       ctx.fillText('!?', 0, -27);
+
+      // Orbiting pixel dizzy stars around shaking hogger
+      for (let st = 0; st < 3; st++) {
+        const a = blast.age * 16 + (st * Math.PI * 2) / 3;
+        const ox = Math.round(Math.cos(a) * 18);
+        const oy = Math.round(-22 + Math.sin(a) * 5);
+        ctx.fillStyle = st % 2 === 0 ? '#FACC15' : '#FFFFFF';
+        ctx.fillRect(ox - 2, oy - 2, 4, 4);
+      }
+    } else {
+      // Flying thermos flask spinning away next to blasted hogger
+      ctx.save();
+      ctx.translate(18, -10);
+      ctx.rotate(-rot * 1.4);
+      drawPixelIcon(ctx, 'thermos', 0, 0, 14);
+      ctx.restore();
     }
 
     drawOverheadBadge(ctx, blast.passenger, 0, -21, true);
     drawPixelPassenger(ctx, blast.passenger, 0, 2, 34, core.clockTime);
+    ctx.restore();
+  }
+
+  /* ==================== 5. DRIVER SHOUT SOUND CONES, COMIC TAGS & IMPACT FLASH ==================== */
+  if (core.shoutWaveEffect) {
+    const sp = clamp01(core.shoutWaveEffect.age / core.shoutWaveEffect.duration);
+    const shoutCx = megaIconPt.x;
+    const shoutCy = megaIconPt.y;
+    ctx.save();
+    for (let ring = 0; ring < 3; ring++) {
+      const rp = clamp01(sp - ring * 0.14);
+      if (rp <= 0) continue;
+      const rad = 18 + rp * fh * 0.52;
+      ctx.globalAlpha = (1 - rp) * 0.85;
+      ctx.strokeStyle = ring % 2 === 0 ? '#38BDF8' : '#FACC15';
+      ctx.lineWidth = Math.max(2, 6 * (1 - rp));
+      ctx.beginPath();
+      ctx.arc(shoutCx, shoutCy, rad, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  if (core.floatingComicTags.length > 0) {
+    for (const tag of core.floatingComicTags) {
+      const p = clamp01(tag.age / tag.duration);
+      const popScale =
+        tag.age < 0.12
+          ? 0.65 + (tag.scalePop - 0.65) * (tag.age / 0.12)
+          : tag.age < 0.24
+            ? tag.scalePop - (tag.scalePop - 1.0) * ((tag.age - 0.12) / 0.12)
+            : 1.0;
+      const alpha = p <= 0.65 ? 1 : clamp01((1 - p) / 0.35);
+      const rise = -Math.round(p * 24);
+      let tx = fx + fw * tag.slotRatioX;
+      let ty = fy + fh * tag.slotRatioY + rise;
+      if (tag.zone === 'carriage') {
+        tx = seatAreaRect.x + seatAreaRect.w * tag.slotRatioX + trainSlide;
+        ty = seatAreaRect.y + seatAreaRect.h * tag.slotRatioY + trainBounceY + rise;
+      } else if (tag.zone === 'lane') {
+        tx = tracksArea.x + tracksArea.w * tag.slotRatioX;
+        ty = tracksArea.y + tracksArea.h * tag.slotRatioY + rise;
+      }
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(tx), Math.round(ty));
+      ctx.scale(popScale, popScale);
+      ctx.font = fontSpec(11, 800);
+      const tw = Math.max(44, Math.ceil(ctx.measureText(tag.text).width) + 14);
+      const th = 20;
+      ctx.fillStyle = '#090D16';
+      ctx.fillRect(-tw / 2 + 2, -th / 2 + 2, tw, th);
+      ctx.fillStyle = tag.bgColor;
+      ctx.fillRect(-tw / 2, -th / 2, tw, th);
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-tw / 2, -th / 2, tw, th);
+      ctx.fillStyle = tag.color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag.text, 0, 0.5);
+      ctx.restore();
+    }
+  }
+
+  if (core.impactFlashAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.42, core.impactFlashAlpha);
+    ctx.fillStyle = '#FEF9C3';
+    ctx.fillRect(fx, fy, fw, fh);
     ctx.restore();
   }
 

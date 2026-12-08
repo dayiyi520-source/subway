@@ -1,5 +1,6 @@
 import {
   AdRewardContext,
+  BannerAdPlacement,
   BroadcastDialect,
   CODEX_ENTRIES,
   CodexRarity,
@@ -18,19 +19,26 @@ import {
   formatChineseDate,
   GameScreenState,
   generateEndlessWave,
+  generateMorningRushBattleReport,
   getPassengerSeatCost,
   getTodayDateKey,
   getUsedSeats,
   getYesterdayDateKey,
   HintRecommendation,
+  InterstitialAdPlacement,
   LevelConfig,
   MECHANIC_INTROS,
   MechanicIntroData,
+  MorningRushBattleReport,
   Passenger,
   PRESET_NICKNAMES,
   PropCounts,
   PropType,
+  RewardedAdPlacement,
+  RewardedAdShowResult,
   SaveData,
+  ShareReportPayload,
+  ShareReportResult,
   SkipStopRule,
   STREAK_MILESTONES,
   TOTAL_LEVELS,
@@ -42,6 +50,8 @@ import {
   TrainModelId,
   UNCLE_LINES,
   UncleVoiceCategory,
+  METRO_CITIES,
+  MetroCityName,
   PassengerSubclassType,
   ProfessionId,
   SpecialRole,
@@ -83,6 +93,12 @@ export interface PlatformBridge {
   speakLine(text: string, dialect: BroadcastDialect): void;
   syncCloudScore(save: SaveData): void;
   vibrate(kind: 'short' | 'long'): void;
+  hasRealRewardedAd?: (placement: RewardedAdPlacement) => boolean;
+  showRewardedAd?: (placement: RewardedAdPlacement) => Promise<RewardedAdShowResult>;
+  showBannerAd?: (placement: BannerAdPlacement) => void;
+  hideBannerAd?: () => void;
+  showInterstitialAd?: (placement: InterstitialAdPlacement) => Promise<boolean>;
+  shareBattleReport?: (payload: ShareReportPayload) => Promise<ShareReportResult>;
 }
 
 export type PreviewAnglePreset = 'side' | 'isometric' | 'front' | 'top';
@@ -97,6 +113,8 @@ export interface EjectParticle {
   life: number;
   maxLife: number;
   kind: 'coin' | 'spark' | 'confetti' | 'passenger';
+  rot?: number;
+  spin?: number;
 }
 
 export interface BroadcastShockwave {
@@ -117,6 +135,31 @@ export interface EvictedHoggerBlast {
   shakePhaseDuration: number;
   dirX: number;
   dirY: number;
+}
+
+export interface FloatingComicTag {
+  id: number;
+  text: string;
+  color: string;
+  bgColor: string;
+  zone: 'carriage' | 'lane' | 'center';
+  slotRatioX: number;
+  slotRatioY: number;
+  age: number;
+  duration: number;
+  scalePop: number;
+}
+
+export interface ShoutWaveEffect {
+  age: number;
+  duration: number;
+}
+
+export interface ComboPopupState {
+  combo: number;
+  ttl: number;
+  maxTtl: number;
+  destination: DestinationId;
 }
 
 export interface BannerFeedback {
@@ -417,7 +460,7 @@ export class LoveyDoveyCouplePassenger extends BasePassenger {
 /**
  * 乘客子类 4：霸座者 (SeatHoggerPassenger)
  * 特性：占据地铁座位且没有目的地，不会随普通三人消除移除，
- * 必须点击使用【广播驱逐】技能后才会离开车厢，增加策略性挑战。
+ * 必须使用【请下车】道具触发大叔广播轰飞后才会离开车厢，增加策略性挑战。
  */
 export class SeatHoggerPassenger extends BasePassenger {
   public readonly canNormalEliminate = false;
@@ -434,7 +477,7 @@ export class SeatHoggerPassenger extends BasePassenger {
       role: 'hogger',
       subclassType: 'seat_hogger',
       moveSpeed: options.moveSpeed ?? 0.5,
-      moveTrait: options.moveTrait ?? '死赖占座不消，需【广播驱逐】请离',
+      moveTrait: options.moveTrait ?? '死赖占座不消，需【请下车】轰飞',
     });
     this.destination = null;
   }
@@ -1514,7 +1557,7 @@ export function applyTrioElimination(
   remainingSeats: Passenger[];
 } {
   const indexSet = new Set(match.indices);
-  // 霸座者绝不会随普通三人消除被移除，必须使用【广播驱逐】技能
+  // 霸座者绝不会随普通三人消除被移除，必须使用【请下车】触发广播轰飞
   return {
     matchedPassengers: seats.filter((p, idx) => indexSet.has(idx) && !isSeatHogger(p)),
     remainingSeats: seats.filter((p, idx) => !indexSet.has(idx) || isSeatHogger(p)),
@@ -1664,16 +1707,18 @@ export class GameCore {
   public adContext: AdRewardContext | null = null;
   public adCountdown = 3;
   private adAccum = 0;
+  public adRequestInFlight = false;
+  private lastInterstitialClock = -999;
 
   // Subview States
-  public shopTab: 'props' | 'trains' | 'decors' = 'props';
+  public shopTab: 'trains' | 'decors' = 'trains';
   public shopSlotFilter: 'all' | TrainDecorSlot = 'all';
 
 
   public achievementsTab: 'medals' | 'codex' = 'medals';
   public achievementsRarityFilter: 'all' | CodexRarity = 'all';
 
-  public leaderboardCategory: 'stars' | 'endless' | 'combo' = 'stars';
+  public leaderboardCategory: 'stars' | 'endless' | 'combo' | 'city' = 'stars';
   public leaderboardScope: 'friends' | 'global' = 'friends';
   public editingName = false;
   public draftName = '站台调度员';
@@ -1720,6 +1765,8 @@ export class GameCore {
   public stopsCleared = 0;
 
   public comboCount = 0;
+  public comboStreak = 0;
+  public comboWindowLeft = 0;
   public maxCombo = 0;
   public lastBoardedLane: number | null = null;
   public sameLaneStreak = 0;
@@ -1763,7 +1810,16 @@ export class GameCore {
   public shakeTimeLeft = 0;
   public shakeIntensity = 0;
   public strobeTimeLeft = 0;
+  public impactFlashAlpha = 0;
+  public carriageBounce = 0;
+  private carriageBounceVel = 0;
+  public seatBoardAnims: Record<string, number> = {};
+  public laneStepAnims: number[] = [];
+  public floatingComicTags: FloatingComicTag[] = [];
+  public shoutWaveEffect: ShoutWaveEffect | null = null;
+  private comicTagSeq = 0;
   public comboStamp: { text: string; ttl: number; combo: number } | null = null;
+  public comboPopup: ComboPopupState | null = null;
 
   public attendantQuote: AttendantQuote | null = null;
   public activeVoiceBubble: VoiceBubblePrompt | null = null;
@@ -1776,13 +1832,20 @@ export class GameCore {
   private lineCursor = 0;
   private lastTtsTime = 0;
 
-  // Settlement
+  // Settlement & Morning Rush Battle Report
   public failReason = '';
   public vipFailed = false;
   public victoryStars = 3;
   public victoryTickets = 15;
   public alreadyDoubled = false;
   public reviveUsed = false;
+  public matchHoggersEvicted = 0;
+  public matchCuttersStopped = 0;
+  public morningBattleReport: MorningRushBattleReport | null = null;
+  public shareReportModalOpen = false;
+  public shareReportBonusClaimed = false;
+  private lastSettlementOutcome: 'victory' | 'fail' = 'victory';
+  private reportSeedVariant = 0;
 
   private baseFreeProps: PropCounts = { swap: 0, remove: 0, shout: 0, hint: 0 };
   private usedProps: PropCounts = { swap: 0, remove: 0, shout: 0, hint: 0 };
@@ -1798,6 +1861,42 @@ export class GameCore {
 
   public get currentLevel(): LevelConfig {
     return this.levels.find((l) => l.id === this.currentLevelId) ?? this.levels[0];
+  }
+
+  public isEarlyOnboardingLevel(): boolean {
+    return !this.isEndless && this.currentLevelId <= 5;
+  }
+
+  public isWarmupLevel(): boolean {
+    return !this.isEndless && this.currentLevelId <= 2;
+  }
+
+  private spawnFloatingTag(
+    text: string,
+    zone: FloatingComicTag['zone'],
+    slotRatioX: number,
+    slotRatioY: number,
+    color: string,
+    bgColor: string,
+    duration = 0.85,
+    scalePop = 1.25
+  ): void {
+    this.comicTagSeq += 1;
+    this.floatingComicTags.push({
+      id: this.comicTagSeq,
+      text,
+      color,
+      bgColor,
+      zone,
+      slotRatioX,
+      slotRatioY,
+      age: 0,
+      duration,
+      scalePop,
+    });
+    if (this.floatingComicTags.length > 6) {
+      this.floatingComicTags.shift();
+    }
   }
 
   private loadInitialSave(): SaveData {
@@ -1856,13 +1955,13 @@ export class GameCore {
     this.bannerFeedback = { text, tone, ttl };
   }
 
-  private flashToast(text: string, ok: boolean): void {
+  public flashToast(text: string, ok: boolean): void {
     this.toast = { text, ok, ttl: 2.0 };
   }
 
   private pushVoiceBubble(bubble: VoiceBubblePrompt | null, updateAttendantQuote = true): void {
     if (!bubble) return;
-    this.activeVoiceBubbles = [...this.activeVoiceBubbles.slice(-2), bubble];
+    this.activeVoiceBubbles = [bubble];
     this.activeVoiceBubble = bubble;
     if (updateAttendantQuote) {
       this.attendantQuote = {
@@ -1872,6 +1971,11 @@ export class GameCore {
         ttl: bubble.ttl,
       };
     }
+  }
+
+  public dismissVoiceBubbles(): void {
+    this.activeVoiceBubbles = [];
+    this.activeVoiceBubble = null;
   }
 
   public getActiveVoiceBubbles(): VoiceBubblePrompt[] {
@@ -1982,22 +2086,27 @@ export class GameCore {
   public openTitleMenu(): void {
     this.clearActiveMatchTimers();
     this.dailyTaskModalOpen = false;
+    this.shareReportModalOpen = false;
     this.screen = 'TITLE_MENU';
+    this.bridge.showBannerAd?.('menu_bottom');
     this.bridge.playSound('click');
   }
 
   public openLevelSelect(): void {
+    this.shareReportModalOpen = false;
     this.screen = 'LEVEL_SELECT';
     this.scrollOffsets.LEVEL_SELECT = Math.max(
       0,
       Math.floor((Math.min(TOTAL_LEVELS, this.save.unlockedLevel) - 1) / 20) * 680 - 60
     );
+    this.bridge.showBannerAd?.('level_select_bottom');
     this.bridge.playSound('click');
   }
 
   public openShop(): void {
     this.scrollOffsets.SHOP = 0;
     this.screen = 'SHOP';
+    this.bridge.showBannerAd?.('menu_bottom');
     this.bridge.playSound('click');
   }
 
@@ -2005,6 +2114,7 @@ export class GameCore {
     this.achievementsTab = tab;
     this.scrollOffsets.ACHIEVEMENTS = 0;
     this.screen = 'ACHIEVEMENTS';
+    this.bridge.showBannerAd?.('menu_bottom');
     this.bridge.playSound('click');
   }
 
@@ -2013,6 +2123,7 @@ export class GameCore {
     this.draftName = this.save.playerName || '站台调度员';
     this.scrollOffsets.LEADERBOARD = 0;
     this.screen = 'LEADERBOARD';
+    this.bridge.showBannerAd?.('menu_bottom');
     this.bridge.playSound('click');
   }
 
@@ -2159,6 +2270,8 @@ export class GameCore {
 
     this.delivered = 0;
     this.comboCount = 0;
+    this.comboStreak = 0;
+    this.comboWindowLeft = 0;
     this.maxCombo = 0;
     this.lastBoardedLane = null;
     this.sameLaneStreak = 0;
@@ -2184,19 +2297,33 @@ export class GameCore {
     this.broadcastShockwaves = [];
     this.evictedHoggerBlast = null;
     this.comboStamp = null;
+    this.comboPopup = null;
     this.shakeTimeLeft = 0;
     this.strobeTimeLeft = 0;
+    this.impactFlashAlpha = 0;
+    this.carriageBounce = 0;
+    this.carriageBounceVel = 0;
+    this.seatBoardAnims = {};
+    this.laneStepAnims = initialLanes.map(() => 0);
+    this.floatingComicTags = [];
+    this.shoutWaveEffect = null;
     this.bannerFeedback = spawnedVipBanner
       ? { text: spawnedVipBanner, tone: 'amber', ttl: 2.8 }
       : null;
 
     this.alreadyDoubled = false;
     this.reviveUsed = false;
+    this.matchHoggersEvicted = 0;
+    this.matchCuttersStopped = 0;
+    this.morningBattleReport = null;
+    this.shareReportModalOpen = false;
+    this.shareReportBonusClaimed = false;
     this.failReason = '';
     this.vipFailed = false;
     this.dailyTaskModalOpen = false;
     this.activeIntroModal = MECHANIC_INTROS[lvl.id] ?? null;
     this.screen = 'PLAYING';
+    this.bridge.hideBannerAd?.();
     if (!this.activeIntroModal) {
       this.beginTrainArrival();
     }
@@ -2251,6 +2378,8 @@ export class GameCore {
     this.waveDelivered = 0;
     this.waveTarget = wave.targetInWave;
     this.comboCount = 0;
+    this.comboStreak = 0;
+    this.comboWindowLeft = 0;
     this.maxCombo = 0;
     this.lastBoardedLane = null;
     this.sameLaneStreak = 0;
@@ -2272,8 +2401,16 @@ export class GameCore {
     this.broadcastShockwaves = [];
     this.evictedHoggerBlast = null;
     this.comboStamp = null;
+    this.comboPopup = null;
     this.shakeTimeLeft = 0;
     this.strobeTimeLeft = 0;
+    this.impactFlashAlpha = 0;
+    this.carriageBounce = 0;
+    this.carriageBounceVel = 0;
+    this.seatBoardAnims = {};
+    this.laneStepAnims = enrichedLanes.map(() => 0);
+    this.floatingComicTags = [];
+    this.shoutWaveEffect = null;
     this.bannerFeedback = vipRes.vipBanner
       ? { text: vipRes.vipBanner, tone: 'amber', ttl: 2.8 }
       : {
@@ -2284,10 +2421,16 @@ export class GameCore {
 
     this.alreadyDoubled = false;
     this.reviveUsed = false;
+    this.matchHoggersEvicted = 0;
+    this.matchCuttersStopped = 0;
+    this.morningBattleReport = null;
+    this.shareReportModalOpen = false;
+    this.shareReportBonusClaimed = false;
     this.failReason = '';
     this.vipFailed = false;
     this.activeIntroModal = null;
     this.screen = 'PLAYING';
+    this.bridge.hideBannerAd?.();
     this.beginTrainArrival();
   }
 
@@ -2299,6 +2442,7 @@ export class GameCore {
   public pauseGame(): void {
     if (this.screen === 'PLAYING') {
       this.screen = 'PAUSED';
+      this.bridge.hideBannerAd?.();
       this.bridge.playSound('click');
     }
   }
@@ -2306,6 +2450,7 @@ export class GameCore {
   public resumeGame(): void {
     if (this.screen === 'PAUSED') {
       this.screen = 'PLAYING';
+      this.bridge.hideBannerAd?.();
       this.bridge.playSound('click');
     }
   }
@@ -2316,7 +2461,12 @@ export class GameCore {
   }
 
   public nextCampaignLevel(): void {
-    this.startLevel(Math.min(TOTAL_LEVELS, this.currentLevelId + 1));
+    const nextLvl = Math.min(TOTAL_LEVELS, this.currentLevelId + 1);
+    if (!this.isEndless && this.currentLevelId >= 6 && this.clockTime - this.lastInterstitialClock >= 90) {
+      this.lastInterstitialClock = this.clockTime;
+      this.bridge.showInterstitialAd?.('next_level').catch(() => {});
+    }
+    this.startLevel(nextLvl);
   }
 
   /* ==================== CORE TICK LOOP ==================== */
@@ -2328,6 +2478,59 @@ export class GameCore {
     // Visual particle & FX decay
     if (this.shakeTimeLeft > 0) this.shakeTimeLeft = Math.max(0, this.shakeTimeLeft - dt);
     if (this.strobeTimeLeft > 0) this.strobeTimeLeft = Math.max(0, this.strobeTimeLeft - dt);
+    if (this.impactFlashAlpha > 0) this.impactFlashAlpha = Math.max(0, this.impactFlashAlpha - dt * 2.4);
+
+    // Carriage suspension spring-damper physics (sub-stepped for unconditional stability across variable dt)
+    if (Math.abs(this.carriageBounce) > 0.02 || Math.abs(this.carriageBounceVel) > 0.1) {
+      const steps = Math.max(1, Math.ceil(dt / 0.016));
+      const subDt = dt / steps;
+      for (let s = 0; s < steps; s++) {
+        const springForce = -280 * this.carriageBounce - 18 * this.carriageBounceVel;
+        this.carriageBounceVel += springForce * subDt;
+        this.carriageBounce = clamp(this.carriageBounce + this.carriageBounceVel * subDt, -10, 10);
+      }
+      if (Math.abs(this.carriageBounce) < 0.03 && Math.abs(this.carriageBounceVel) < 0.2) {
+        this.carriageBounce = 0;
+        this.carriageBounceVel = 0;
+      }
+    }
+
+    for (const pid of Object.keys(this.seatBoardAnims)) {
+      const nextVal = this.seatBoardAnims[pid] - dt;
+      if (nextVal <= 0) delete this.seatBoardAnims[pid];
+      else this.seatBoardAnims[pid] = nextVal;
+    }
+
+    for (let li = 0; li < this.laneStepAnims.length; li++) {
+      if (this.laneStepAnims[li] > 0) {
+        this.laneStepAnims[li] = Math.max(0, this.laneStepAnims[li] - dt);
+      }
+    }
+
+    if (this.floatingComicTags.length > 0) {
+      for (let i = this.floatingComicTags.length - 1; i >= 0; i--) {
+        this.floatingComicTags[i].age += dt;
+        if (this.floatingComicTags[i].age >= this.floatingComicTags[i].duration) {
+          this.floatingComicTags.splice(i, 1);
+        }
+      }
+    }
+
+    if (this.shoutWaveEffect) {
+      this.shoutWaveEffect.age += dt;
+      if (this.shoutWaveEffect.age >= this.shoutWaveEffect.duration) {
+        this.shoutWaveEffect = null;
+      }
+    }
+
+    if (this.comboWindowLeft > 0) {
+      this.comboWindowLeft = Math.max(0, this.comboWindowLeft - dt);
+      if (this.comboWindowLeft <= 0) this.comboStreak = 0;
+    }
+    if (this.comboPopup) {
+      this.comboPopup.ttl -= dt;
+      if (this.comboPopup.ttl <= 0) this.comboPopup = null;
+    }
     if (this.comboStamp) {
       this.comboStamp.ttl -= dt;
       if (this.comboStamp.ttl <= 0) this.comboStamp = null;
@@ -2366,6 +2569,7 @@ export class GameCore {
         const pt = this.ejectParticles[i];
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
+        if (pt.spin) pt.rot = (pt.rot ?? 0) + pt.spin * dt;
         if (pt.kind === 'passenger') {
           pt.vy -= 2.4 * dt; // accelerated upward jet
         } else {
@@ -2440,7 +2644,7 @@ export class GameCore {
       return;
     }
 
-    if (this.activeIntroModal) return;
+    if (this.activeIntroModal || this.adRequestInFlight) return;
 
     // 1s Match countdown timer
     if (this.timeLeft !== null) {
@@ -2596,22 +2800,26 @@ export class GameCore {
   private spawnEjectBurst(destination: DestinationId, combo: number): void {
     const destHex = DESTINATIONS[destination].hex;
     const colors = [destHex, '#FACC15', '#FDE047', '#FFFFFF', '#34D399'];
-    const count = combo >= 2 ? 30 : 18;
+    const count = combo >= 2 ? 36 : 22;
     for (let i = 0; i < count; i++) {
-      const isPassenger = i < 3;
-      const originX = 0.2 + (i % 3) * 0.3 + (Math.random() - 0.5) * 0.1;
-      const angle = isPassenger ? -Math.PI * 0.5 + (Math.random() - 0.5) * 0.3 : -Math.PI * 0.5 + (Math.random() - 0.5) * 1.8;
-      const speed = isPassenger ? 1.2 + Math.random() * 0.6 : 0.35 + Math.random() * 0.65;
+      const isPassenger = i < 4;
+      const originX = 0.16 + (i % 4) * 0.22 + (Math.random() - 0.5) * 0.08;
+      const angle = isPassenger
+        ? -Math.PI * 0.5 + (Math.random() - 0.5) * 0.45
+        : -Math.PI * 0.5 + (Math.random() - 0.5) * 2.0;
+      const speed = isPassenger ? 1.3 + Math.random() * 0.6 : 0.4 + Math.random() * 0.72;
       this.ejectParticles.push({
         x: originX,
         y: 0.45,
         vx: Math.cos(angle) * speed,
-        vy: (isPassenger ? -1.5 : Math.sin(angle) * speed) - 0.2,
-        color: colors[i % colors.length],
-        size: isPassenger ? 14 : (i % 3 === 0 ? 5 : 3.5),
-        life: 0.7 + Math.random() * 0.3,
-        maxLife: 1.0,
+        vy: (isPassenger ? -1.55 : Math.sin(angle) * speed) - 0.22,
+        color: isPassenger ? destHex : colors[i % colors.length],
+        size: isPassenger ? 18 : i % 3 === 0 ? 6 : 4,
+        life: 0.72 + Math.random() * 0.3,
+        maxLife: 1.02,
         kind: isPassenger ? 'passenger' : i % 3 === 0 ? 'coin' : i % 2 === 0 ? 'spark' : 'confetti',
+        rot: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 14,
       });
     }
   }
@@ -2619,20 +2827,22 @@ export class GameCore {
   private spawnHoggerEvictBurst(seatIdx: number): void {
     const colors = ['#EF4444', '#FACC15', '#FCA5A5', '#FFFFFF'];
     const originX = clamp(0.18 + seatIdx * 0.12, 0.15, 0.85);
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 24; i++) {
       const isPassenger = i === 0;
-      const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.6;
-      const speed = isPassenger ? 1.55 : 0.45 + Math.random() * 0.7;
+      const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.8;
+      const speed = isPassenger ? 1.55 : 0.48 + Math.random() * 0.78;
       this.ejectParticles.push({
         x: originX,
         y: 0.5,
         vx: Math.cos(angle) * speed,
         vy: (isPassenger ? -1.7 : Math.sin(angle) * speed) - 0.25,
         color: colors[i % colors.length],
-        size: isPassenger ? 15 : i % 2 === 0 ? 4.5 : 3.5,
-        life: 0.72 + Math.random() * 0.25,
+        size: isPassenger ? 16 : i % 2 === 0 ? 5.5 : 4,
+        life: 0.75 + Math.random() * 0.25,
         maxLife: 1.0,
-        kind: isPassenger ? 'passenger' : 'confetti',
+        kind: isPassenger ? 'passenger' : i % 3 === 0 ? 'spark' : 'confetti',
+        rot: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 16,
       });
     }
   }
@@ -2642,6 +2852,12 @@ export class GameCore {
     if (match) {
       const nextCombo = this.comboCount + 1;
       this.comboCount = nextCombo;
+      const nextStreak = this.comboWindowLeft > 0 ? this.comboStreak + 1 : 1;
+      this.comboStreak = nextStreak;
+      this.comboWindowLeft = 4.8;
+      const displayCombo = Math.max(nextCombo, nextStreak);
+      this.maxCombo = Math.max(this.maxCombo, displayCombo);
+
       this.doorOpen = true;
       this.alightingDest = match.destination;
       this.alightingIndices = [...match.indices];
@@ -2650,24 +2866,47 @@ export class GameCore {
         indices: [...match.indices],
         seatsSnapshot: [...this.seats],
       };
-      this.alightTimer = 0.24;
+      this.alightTimer = 0.26;
+      this.carriageBounceVel -= displayCombo >= 2 ? 125 : 88;
+      this.impactFlashAlpha = Math.max(
+        this.impactFlashAlpha,
+        displayCombo >= 3 ? 0.34 : displayCombo === 2 ? 0.22 : 0.10
+      );
 
-      this.spawnEjectBurst(match.destination, nextCombo);
-      this.bridge.playSound(nextCombo >= 2 ? 'combo' : 'alight', nextCombo);
-      this.bridge.vibrate(nextCombo >= 2 ? 'long' : 'short');
+      this.spawnEjectBurst(match.destination, displayCombo);
+      const centerSlot =
+        match.indices.reduce((s, idx) => s + idx, 0) / Math.max(1, match.indices.length);
+      this.spawnFloatingTag(
+        displayCombo >= 2 ? `爽! ×${displayCombo}喷射!` : '刷卡喷射!',
+        'carriage',
+        clamp((centerSlot + 0.5) / Math.max(1, this.maxSeats), 0.18, 0.82),
+        0.22,
+        displayCombo >= 2 ? '#FEF08A' : '#ECFDF5',
+        displayCombo >= 2 ? '#DC2626' : '#059669',
+        0.92,
+        displayCombo >= 2 ? 1.4 : 1.25
+      );
+      this.bridge.playSound(displayCombo >= 2 ? 'combo' : 'alight', displayCombo);
+      this.bridge.vibrate(displayCombo >= 2 ? 'long' : 'short');
 
       const dialect = this.save.dialect ?? 'mandarin';
-      const voiceBubble = this.voiceManager.triggerEliminationQuote(dialect, nextCombo, this.clockTime);
+      const voiceBubble = this.voiceManager.triggerEliminationQuote(dialect, displayCombo, this.clockTime);
       this.pushVoiceBubble(voiceBubble);
 
-      if (nextCombo >= 2) {
-        this.shakeTimeLeft = 0.36;
-        this.shakeIntensity = Math.min(7, 3.2 + nextCombo);
-        this.strobeTimeLeft = 0.65;
+      if (displayCombo >= 2) {
+        this.shakeTimeLeft = Math.max(this.shakeTimeLeft, Math.min(0.45, 0.28 + displayCombo * 0.03));
+        this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(9.5, 4.2 + displayCombo * 1.1));
+        this.strobeTimeLeft = Math.max(this.strobeTimeLeft, 0.55);
         this.comboStamp = {
-          text: nextCombo >= 3 ? `早高峰奇迹！×${nextCombo}` : `车厢瞬间清爽！×${nextCombo}`,
+          text: displayCombo >= 3 ? `早高峰奇迹！×${displayCombo}` : `车厢瞬间清爽！×${displayCombo}`,
           ttl: 1.1,
-          combo: nextCombo,
+          combo: displayCombo,
+        };
+        this.comboPopup = {
+          combo: displayCombo,
+          ttl: 1.15,
+          maxTtl: 1.15,
+          destination: match.destination,
         };
       }
       return;
@@ -2714,10 +2953,11 @@ export class GameCore {
       indices: match.indices,
     });
 
+    const effCombo = Math.max(this.comboCount, this.comboStreak);
     this.seats = remainingSeats;
     this.delivered += 3;
     this.waveDelivered += 3;
-    this.maxCombo = Math.max(this.maxCombo, this.comboCount);
+    this.maxCombo = Math.max(this.maxCombo, effCombo);
 
     const bonusTicketsFromProf =
       matchedPassengers.filter((p) => p.profession === 'delivery').length * 2 +
@@ -2749,7 +2989,7 @@ export class GameCore {
 
     const lvBonus =
       !this.isEndless && this.currentLevel.matchTimeBonus
-        ? this.comboCount >= 2
+        ? effCombo >= 2
           ? this.currentLevel.matchTimeBonus.comboSeconds
           : this.currentLevel.matchTimeBonus.baseSeconds
         : 0;
@@ -2758,8 +2998,8 @@ export class GameCore {
     if (totalAddedSec > 0 && this.timeLeft !== null) {
       this.timeLeft += totalAddedSec;
       this.flashBanner(
-        this.comboCount >= 2
-          ? `连消×${this.comboCount}！停靠时间 +${totalAddedSec} 秒`
+        effCombo >= 2
+          ? `连消×${effCombo}！停靠时间 +${totalAddedSec} 秒`
           : `到站下车！停靠时间 +${totalAddedSec} 秒`,
         'emerald'
       );
@@ -2896,7 +3136,9 @@ export class GameCore {
       },
       tickets: prev.tickets + rewardTickets,
     }));
+    this.buildMorningRushReport('victory');
     this.screen = 'VICTORY';
+    this.bridge.showBannerAd?.('modal_bottom');
   }
 
   private advanceNextEndlessWave(): void {
@@ -2931,14 +3173,11 @@ export class GameCore {
 
     const hasHoggerInWave = vipRes.lanes.some((col) => col.some((p) => p.role === 'hogger'));
     const hasCutterInWave = vipRes.lanes.some((col) => col.some((p) => p.role === 'cutter'));
-    this.broadcastEvictLeft = hasHoggerInWave
-      ? Math.max(1, this.broadcastEvictLeft + 1)
-      : this.broadcastEvictLeft + (nextWaveNum % 3 === 0 ? 1 : 0);
     this.propsLeft = {
       ...this.propsLeft,
       swap: this.propsLeft.swap + (nextWaveNum % 2 === 0 ? 1 : 0),
       remove: hasHoggerInWave
-        ? Math.max(1, this.propsLeft.remove + (nextWaveNum % 3 === 0 ? 1 : 0))
+        ? Math.max(2, this.propsLeft.remove + 1)
         : this.propsLeft.remove + (nextWaveNum % 3 === 0 ? 1 : 0),
       shout: hasCutterInWave ? Math.max(1, this.propsLeft.shout) : this.propsLeft.shout,
     };
@@ -3009,10 +3248,13 @@ export class GameCore {
         endlessBestCombo: Math.max(prev.endlessBestCombo, this.maxCombo),
         endlessBestStops: Math.max(prev.endlessBestStops, this.stopsCleared),
       }));
+      this.buildMorningRushReport('fail');
       this.screen = 'ENDLESS_OVER';
     } else {
+      this.buildMorningRushReport('fail');
       this.screen = 'GAME_OVER';
     }
+    this.bridge.showBannerAd?.('modal_bottom');
   }
 
   /* ==================== PLAYER GAMEPLAY ACTIONS ==================== */
@@ -3034,13 +3276,34 @@ export class GameCore {
   public boardFromLane(laneIdx: number): void {
     if (
       this.screen !== 'PLAYING' ||
-      this.pendingMatch !== null ||
       this.activePropMode !== null ||
-      this.trainPhase !== 'docked' ||
       this.activeIntroModal !== null
     ) {
       return;
     }
+
+    if (this.trainPhase === 'arriving') {
+      this.trainPhase = 'docked';
+      this.trainPhaseTimer = 0;
+      this.trainPhaseNext = null;
+    }
+    if (this.trainPhase !== 'docked') {
+      return;
+    }
+
+    if (this.pendingMatch !== null) {
+      const match = this.pendingMatch;
+      this.pendingMatch = null;
+      this.doorOpen = false;
+      this.alightingDest = null;
+      this.alightingIndices = [];
+      this.completeTrioAlight(match);
+      if (this.screen !== 'PLAYING' || this.trainPhase !== 'docked') {
+        return;
+      }
+    }
+
+    this.dismissVoiceBubbles();
     const first = this.queueManager.peekFrontPassenger(laneIdx);
     if (!first) return;
 
@@ -3160,6 +3423,11 @@ export class GameCore {
     }
 
     this.seats = nextSeats;
+    while (this.laneStepAnims.length < this.lanes.length) this.laneStepAnims.push(0);
+    this.laneStepAnims[laneIdx] = 0.16;
+    for (const b of boardedList) {
+      this.seatBoardAnims[b.id] = 0.24;
+    }
 
     const boardedInspector = boardedList.some((p) => p.profession === 'inspector');
     if (boardedInspector && this.timeLeft !== null) {
@@ -3176,66 +3444,90 @@ export class GameCore {
     const seatIndexOf = (p: Passenger | undefined) =>
       p ? this.seats.findIndex((s) => s.id === p.id) : -1;
 
+    this.carriageBounceVel += hoggerPassenger || boardingCost >= 2 ? 105 : 58;
+    const leadSeatPos = Math.max(0, nextSeats.length - boardedList.length);
+    const seatRatioX = clamp((leadSeatPos + 0.5) / Math.max(1, this.maxSeats), 0.14, 0.86);
+
     if (boardedVip && boardedVip.destination) {
       this.bridge.playSound('vip');
+      this.spawnFloatingTag('VIP护驾!', 'carriage', seatRatioX, 0.25, '#FEF08A', '#B45309', 0.9, 1.3);
       this.flashBanner(
         `重要人物已上车！目的地已锁定为【${DESTINATIONS[boardedVip.destination].name}】`,
         'amber'
       );
     } else if (boardedInspector) {
       this.bridge.playSound('prop');
+      this.spawnFloatingTag('督导+4s!', 'carriage', seatRatioX, 0.25, '#FEF08A', '#1E3A8A', 0.85, 1.25);
       this.flashBanner('传说调度督察上车督导！停靠时间 +4 秒', 'amber');
     } else if (hoggerPassenger) {
       this.bridge.playSound('fail');
+      this.shakeTimeLeft = Math.max(this.shakeTimeLeft, 0.18);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 3.6);
+      this.spawnFloatingTag('咚! 霸座!', 'carriage', seatRatioX, 0.22, '#FEF08A', '#991B1B', 0.95, 1.35);
       this.pushVoiceBubble(
         this.voiceManager.triggerCustomQuote(
-          '霸座者：“我就坐这儿哪也不去！有本事拿全车广播喊我呀！”',
+          '霸座者：“我就坐这儿哪也不去！除非拿【请下车】喊大叔广播赶我！”',
           dialect,
           'attendant',
           'rose',
           { kind: 'passenger', passengerId: hoggerPassenger.id, seatIndex: seatIndexOf(hoggerPassenger) }
         )
       );
-      this.flashBanner('霸座者占座不消！必须点击【广播驱逐】技能请离！', 'rose');
+      this.flashBanner('霸座者占座不消！请用底部【请下车】点击他触发广播轰飞！', 'rose');
     } else if (couplePassenger) {
       this.bridge.playSound('board');
-      this.broadcastUncle('board_couple', {
-        force: true,
-        anchor: { kind: 'passenger', passengerId: couplePassenger.id, seatIndex: seatIndexOf(couplePassenger) },
-      });
+      this.spawnFloatingTag('黏上+2!', 'carriage', seatRatioX, 0.25, '#FFF1F2', '#BE185D', 0.82, 1.25);
+      if (!this.isWarmupLevel()) {
+        this.broadcastUncle('board_couple', {
+          force: true,
+          anchor: { kind: 'passenger', passengerId: couplePassenger.id, seatIndex: seatIndexOf(couplePassenger) },
+        });
+      }
       this.flashBanner('腻腻歪歪的情侣绑定上车，一口气占俩座！', 'emerald');
+    } else if (boardingCost === 2) {
+      this.bridge.playSound('board');
+      this.spawnFloatingTag('挤! 占2座', 'carriage', seatRatioX, 0.25, '#EFF6FF', '#1D4ED8', 0.82, 1.25);
     } else if (thermosUnclePassenger) {
       this.bridge.playSound('board');
-      this.pushVoiceBubble(
-        this.voiceManager.triggerSubclassQuote('thermos_uncle', dialect, {
-          kind: 'passenger',
-          passengerId: thermosUnclePassenger.id,
-          seatIndex: seatIndexOf(thermosUnclePassenger),
-        })
-      );
+      if (!this.isEarlyOnboardingLevel()) {
+        this.spawnFloatingTag('咕嘟~', 'carriage', seatRatioX, 0.28, '#FEF3C7', '#92400E', 0.65, 1.15);
+        this.pushVoiceBubble(
+          this.voiceManager.triggerSubclassQuote('thermos_uncle', dialect, {
+            kind: 'passenger',
+            passengerId: thermosUnclePassenger.id,
+            seatIndex: seatIndexOf(thermosUnclePassenger),
+          })
+        );
+      }
     } else if (sunglassesKidPassenger) {
       this.bridge.playSound('board');
-      this.pushVoiceBubble(
-        this.voiceManager.triggerSubclassQuote('sunglasses_kid', dialect, {
-          kind: 'passenger',
-          passengerId: sunglassesKidPassenger.id,
-          seatIndex: seatIndexOf(sunglassesKidPassenger),
-        })
-      );
+      if (!this.isEarlyOnboardingLevel()) {
+        this.spawnFloatingTag('蹭!', 'carriage', seatRatioX, 0.28, '#FFEDD5', '#C2410C', 0.65, 1.2);
+        this.pushVoiceBubble(
+          this.voiceManager.triggerSubclassQuote('sunglasses_kid', dialect, {
+            kind: 'passenger',
+            passengerId: sunglassesKidPassenger.id,
+            seatIndex: seatIndexOf(sunglassesKidPassenger),
+          })
+        );
+      }
     } else {
       this.bridge.playSound('board');
-      const leadBoarded = boardedList[0];
-      this.pushVoiceBubble(
-        this.voiceManager.triggerBoardingQuote(
-          dialect,
-          'board',
-          this.clockTime,
-          false,
-          leadBoarded
-            ? { kind: 'passenger', passengerId: leadBoarded.id, seatIndex: seatIndexOf(leadBoarded) }
-            : { kind: 'megaphone' }
-        )
-      );
+      if (!this.isEarlyOnboardingLevel()) {
+        this.spawnFloatingTag('滴!', 'carriage', seatRatioX, 0.30, '#ECFEFF', '#0F766E', 0.52, 1.15);
+        const leadBoarded = boardedList[0];
+        this.pushVoiceBubble(
+          this.voiceManager.triggerBoardingQuote(
+            dialect,
+            'board',
+            this.clockTime,
+            false,
+            leadBoarded
+              ? { kind: 'passenger', passengerId: leadBoarded.id, seatIndex: seatIndexOf(leadBoarded) }
+              : { kind: 'megaphone' }
+          )
+        );
+      }
     }
     this.bridge.vibrate('short');
 
@@ -3257,6 +3549,7 @@ export class GameCore {
       this.bridge.playSound('prop');
       this.persistSave((prev) => ({ ...prev, tickets: prev.tickets + 5 }));
       if (this.timeLeft !== null) this.timeLeft += 2;
+      this.spawnFloatingTag('同列+5票!', 'carriage', seatRatioX, 0.14, '#FEF08A', '#B45309', 0.9, 1.3);
       this.flashBanner('快递员同列连送！+5 票根 +2秒', 'amber');
     }
 
@@ -3265,6 +3558,7 @@ export class GameCore {
 
   public activateProp(prop: Exclude<PropType, 'pause'>): void {
     if (this.screen !== 'PLAYING' || this.pendingMatch !== null) return;
+    this.dismissVoiceBubbles();
 
     if (prop === 'swap') {
       if (this.propsLeft.swap <= 0) return;
@@ -3283,12 +3577,19 @@ export class GameCore {
       this.propsLeft = { ...this.propsLeft, shout: Math.max(0, this.propsLeft.shout - 1) };
       this.consumePropFromInventory('shout');
       this.queueManager.shuffleQueues();
-      if (this.queueManager.hasPassenger((p) => p.role === 'cutter')) {
+      const cutterCountNow = this.queueManager.countPassengers((p) => p.role === 'cutter');
+      if (cutterCountNow > 0) {
+        this.matchCuttersStopped += cutterCountNow;
         this.recordCodexEncounters(['cutter']);
+      } else {
+        this.matchCuttersStopped += 1;
       }
       this.bridge.playSound('shout');
-      this.shakeTimeLeft = 0.3;
-      this.shakeIntensity = 4;
+      this.shakeTimeLeft = 0.34;
+      this.shakeIntensity = 5.0;
+      this.impactFlashAlpha = Math.max(this.impactFlashAlpha, 0.24);
+      this.shoutWaveEffect = { age: 0, duration: 0.65 };
+      this.spawnFloatingTag('定! 全员站好!', 'center', 0.5, 0.52, '#FEF08A', '#1D4ED8', 0.95, 1.4);
       this.broadcastUncle('shout_cutter', { force: true });
       this.flashBanner('司机喊话：站台喇叭鸣响，候车队列重新排序！', 'teal');
     } else if (prop === 'hint') {
@@ -3311,7 +3612,7 @@ export class GameCore {
         isSeatHogger(this.seats[rawHint.seatIndex])
           ? {
               ...rawHint,
-              message: '车上有【霸座者】占座！请直接点击【广播驱逐】技能将其请下车！',
+              message: '车上有【霸座者】占座！请使用底部【请下车】点击他将其广播轰飞！',
             }
           : rawHint;
       if (this.propsLeft.hint < 50) {
@@ -3331,6 +3632,7 @@ export class GameCore {
   public selectForSwap(laneIdx: number, posIdx: number): void {
     if (this.activePropMode !== 'swap') return;
     if (!this.queueManager.getPassengerAt(laneIdx, posIdx)) return;
+    this.dismissVoiceBubbles();
 
     if (!this.swapFirstPick) {
       this.swapFirstPick = { laneIdx, posIdx };
@@ -3360,32 +3662,23 @@ export class GameCore {
 
   public selectSeatToRemove(seatIdx: number): void {
     if (this.activePropMode !== 'remove') return;
+    if (this.propsLeft.remove <= 0) return;
     const target = this.seats[seatIdx];
     if (!target) return;
+    this.dismissVoiceBubbles();
 
-    // 霸座者不会随普通【请下车】道具离开，必须点击使用【广播驱逐】技能
-    if (isSeatHogger(target)) {
-      this.activePropMode = null;
-      this.bridge.playSound('fail');
-      this.bridge.vibrate('short');
-      const dialect = this.save.dialect ?? 'mandarin';
-      const bubble = this.voiceManager.triggerCustomQuote(
-        '霸座者纹丝不动：“普通请下车赶不走俺！有本事放【广播驱逐】！”',
-        dialect,
-        'attendant',
-        'rose',
-        { kind: 'passenger', passengerId: target.id, seatIndex: seatIdx }
-      );
-      this.pushVoiceBubble(bubble);
-      this.flashBanner('霸座者死赖占座！请点击【广播驱逐】技能才能请离！', 'rose');
-      return;
-    }
-
-    this.seats = this.seats.filter((_, idx) => idx !== seatIdx);
     this.propsLeft = { ...this.propsLeft, remove: Math.max(0, this.propsLeft.remove - 1) };
     this.consumePropFromInventory('remove');
     this.activePropMode = null;
     this.hintResult = null;
+
+    // 霸座者：通过【请下车】统一触发站务大叔“广播轰飞”特效并永久清离站台
+    if (isSeatHogger(target)) {
+      this.triggerHoggerBroadcastBlast(seatIdx, target);
+      return;
+    }
+
+    this.seats = this.seats.filter((_, idx) => idx !== seatIdx);
 
     const spawnRes = this.spawnPassengerWithCutIn(target, { cutInChance: 0.3 });
     if (!spawnRes.didCutIn) {
@@ -3399,41 +3692,9 @@ export class GameCore {
   }
 
   /**
-   * 【广播驱逐】技能：霸座者只能通过点击此技能后才会起身离开车厢
+   * 触发站务大叔“广播轰飞”视觉与音效演出（合并至【请下车】点击霸座者时自动触发）
    */
-  public activateBroadcastEvict(): boolean {
-    if (
-      this.screen !== 'PLAYING' ||
-      this.pendingMatch !== null ||
-      this.activeIntroModal !== null ||
-      this.trainPhase !== 'docked'
-    ) {
-      return false;
-    }
-
-    const dialect = this.save.dialect ?? 'mandarin';
-    if (this.broadcastEvictLeft <= 0) {
-      this.bridge.playSound('fail');
-      this.flashBanner('本趟【广播驱逐】技能次数已用完！', 'rose');
-      return false;
-    }
-
-    const hoggerIdx = this.seats.findIndex((p) => isSeatHogger(p));
-    if (hoggerIdx < 0) {
-      this.bridge.playSound('click');
-      const bubble = this.voiceManager.triggerCustomQuote(
-        '站务大叔：“车厢里还没看到霸座者呢，留着【广播驱逐】关键时刻再用！”',
-        dialect,
-        'attendant',
-        'amber',
-        { kind: 'megaphone' }
-      );
-      this.pushVoiceBubble(bubble);
-      this.flashBanner('当前车厢暂无霸座者，待霸座者占座后点击驱逐！', 'amber');
-      return false;
-    }
-
-    const hogger = this.seats[hoggerIdx];
+  private triggerHoggerBroadcastBlast(hoggerIdx: number, hogger: Passenger): void {
     const seatUnitStart = getSeatedCapacityUsed(this.seats.slice(0, hoggerIdx));
     const seatCost = getPassengerSeatUnits(hogger);
     const maxSeatsSnapshot = this.maxSeats;
@@ -3441,14 +3702,10 @@ export class GameCore {
     if (hogger instanceof SeatHoggerPassenger) {
       hogger.evictByBroadcast();
     }
+    this.matchHoggersEvicted += 1;
 
     this.seats = this.seats.filter((_, idx) => idx !== hoggerIdx);
-    this.broadcastEvictLeft = Math.max(0, this.broadcastEvictLeft - 1);
-    this.activePropMode = null;
-    this.swapFirstPick = null;
-    this.hintResult = null;
 
-    // 触发以大喇叭为中心的扩散声波动效 + 霸座者剧烈抖动被“轰”出站台动画
     const waveIdBase = Math.round(this.clockTime * 1000) + this.quoteSeq;
     this.broadcastShockwaves.push(
       { id: waveIdBase + 1, age: 0, duration: 0.72, color: '#FACC15', maxRadius: 320 },
@@ -3472,12 +3729,23 @@ export class GameCore {
     this.bridge.vibrate('long');
     this.shakeTimeLeft = 0.48;
     this.shakeIntensity = 7.5;
+    this.impactFlashAlpha = Math.max(this.impactFlashAlpha, 0.38);
+    this.carriageBounceVel -= 130;
+    this.spawnFloatingTag(
+      '广播轰飞!!',
+      'carriage',
+      clamp((seatUnitStart + seatCost * 0.5) / Math.max(1, maxSeatsSnapshot), 0.18, 0.82),
+      0.2,
+      '#FEF08A',
+      '#DC2626',
+      1.0,
+      1.45
+    );
     this.recordCodexEncounters(['hogger']);
     this.broadcastUncle('evict_hogger', { force: true });
-    this.flashBanner('广播驱逐轰飞成功！霸座者被声波震出站台！', 'emerald');
+    this.flashBanner('站务广播点名批评！霸座者被声波轰出站台！', 'emerald');
 
     this.checkTrioAlightOrDeadlock();
-    return true;
   }
 
   /**
@@ -3504,6 +3772,16 @@ export class GameCore {
     this.bridge.vibrate('long');
     this.shakeTimeLeft = 0.25;
     this.shakeIntensity = 3.5;
+    this.spawnFloatingTag(
+      '溜! 插队!',
+      'lane',
+      clamp((res.laneIdx + 0.5) / Math.max(1, this.lanes.length), 0.12, 0.88),
+      clamp((res.posIdx + 0.4) / 4, 0.12, 0.82),
+      '#FFFFFF',
+      '#DC2626',
+      0.95,
+      1.3
+    );
     this.cutInAlert = {
       laneIdx: res.laneIdx,
       posIdx: res.posIdx,
@@ -3533,13 +3811,57 @@ export class GameCore {
     );
   }
 
-  /* ==================== REWARDED ADS & REVIVE ==================== */
-  public watchDoubleVictoryAd(): void {
-    if (this.alreadyDoubled) return;
-    this.previousScreenBeforeAd = 'VICTORY';
+  /* ==================== REWARDED ADS & REVIVE (IAA) ==================== */
+  private launchRewardedAd(
+    placement: RewardedAdPlacement,
+    prevScreen: GameScreenState,
+    context: AdRewardContext
+  ): void {
+    if (this.adRequestInFlight) return;
+
+    const hasReal = Boolean(
+      this.bridge.hasRealRewardedAd?.(placement) && this.bridge.showRewardedAd
+    );
+    if (hasReal && this.bridge.showRewardedAd) {
+      this.adRequestInFlight = true;
+      this.previousScreenBeforeAd = prevScreen;
+      this.bridge.hideBannerAd?.();
+      this.bridge
+        .showRewardedAd(placement)
+        .then((res) => {
+          this.adRequestInFlight = false;
+          if (res.rewarded) {
+            context.onComplete();
+          } else if (!res.supported) {
+            this.openSimulatedAdFallback(prevScreen, context);
+          } else if (res.cancelled) {
+            this.flashToast('需完整观看激励视频才能领取奖励哦', false);
+          } else {
+            this.flashToast('激励视频暂未就绪，请稍后再试', false);
+          }
+        })
+        .catch(() => {
+          this.adRequestInFlight = false;
+          this.flashToast('激励视频拉取失败，请稍后再试', false);
+        });
+      return;
+    }
+
+    this.openSimulatedAdFallback(prevScreen, context);
+  }
+
+  private openSimulatedAdFallback(prevScreen: GameScreenState, context: AdRewardContext): void {
+    this.previousScreenBeforeAd = prevScreen;
     this.adCountdown = 3;
     this.adAccum = 0;
-    this.adContext = {
+    this.adContext = context;
+    this.bridge.hideBannerAd?.();
+    this.screen = 'SIMULATED_AD';
+  }
+
+  public watchDoubleVictoryAd(): void {
+    if (this.alreadyDoubled) return;
+    this.launchRewardedAd('double_victory', 'VICTORY', {
       kind: 'double_tickets',
       baseTickets: this.victoryTickets,
       onComplete: () => {
@@ -3548,31 +3870,51 @@ export class GameCore {
         this.alreadyDoubled = true;
         this.adContext = null;
         this.screen = 'VICTORY';
+        this.bridge.showBannerAd?.('modal_bottom');
         this.bridge.playSound('victory');
       },
-    };
-    this.screen = 'SIMULATED_AD';
+    });
+  }
+
+  public watchPropRefillAd(prop: keyof PropCounts): void {
+    if (this.screen !== 'PLAYING' || this.activeIntroModal || this.adRequestInFlight) return;
+    if (this.propsLeft[prop] > 0) return;
+
+    this.launchRewardedAd('prop_refill', 'PLAYING', {
+      kind: 'prop_refill',
+      propId: prop,
+      rewardSummary: `免费补给【${PROP_CN_NAMES[prop]}】+1 次`,
+      onComplete: () => {
+        this.propsLeft = { ...this.propsLeft, [prop]: this.propsLeft[prop] + 1 };
+        this.adContext = null;
+        this.screen = 'PLAYING';
+        this.bridge.playSound('prop');
+        this.flashBanner(`激励补给成功！【${PROP_CN_NAMES[prop]}】+1 次`, 'emerald');
+      },
+    });
   }
 
   public watchReviveAd(): void {
     if (this.reviveUsed) return;
-    this.previousScreenBeforeAd = this.isEndless ? 'ENDLESS_OVER' : 'GAME_OVER';
-    this.adCountdown = 3;
-    this.adAccum = 0;
-    this.adContext = {
+    const prevScreen: GameScreenState = this.isEndless ? 'ENDLESS_OVER' : 'GAME_OVER';
+    this.launchRewardedAd('revive', prevScreen, {
       kind: 'revive',
       onComplete: () => {
         if (this.timeLeft !== null) {
-          this.timeLeft = Math.max(15, this.timeLeft + 15);
+          this.timeLeft = Math.max(25, this.timeLeft + 25);
         }
         const nextSeats = this.seats.map((p) => ({ ...p }));
         const returned: Passenger[] = [];
         let clearedCount = 0;
+        let hoggersKicked = 0;
 
-        const firstHogger = nextSeats.findIndex((p) => p.role === 'hogger');
-        if (firstHogger >= 0) {
-          nextSeats.splice(firstHogger, 1);
-          clearedCount += 1;
+        // 1. 踢飞车厢里所有霸座者（永久清离站台）
+        for (let i = nextSeats.length - 1; i >= 0; i--) {
+          if (isSeatHogger(nextSeats[i])) {
+            nextSeats.splice(i, 1);
+            clearedCount += 1;
+            hoggersKicked += 1;
+          }
         }
 
         const hasWaiting = this.lanes.some((col) => col.length > 0);
@@ -3588,23 +3930,18 @@ export class GameCore {
             return getUsedSeats(testSeats) + cost <= this.maxSeats;
           });
 
+        // 2. 至少清出 3 个空位，且保证队首至少有一列能立刻上车
         while (nextSeats.length > 0) {
           const freeUnits = this.maxSeats - getUsedSeats(nextSeats);
-          if (freeUnits >= 2 && (isBoardable(nextSeats) || clearedCount >= 2)) break;
+          if (freeUnits >= 3 && isBoardable(nextSeats)) break;
 
-          const hoggerIdx = nextSeats.findIndex((p) => p.role === 'hogger');
-          if (hoggerIdx >= 0) {
-            nextSeats.splice(hoggerIdx, 1);
-            clearedCount += 1;
-            continue;
-          }
           const openSet = new Set(this.routeStops.filter((s) => !this.skippedStops.includes(s)));
           let evictIdx = nextSeats.length - 1;
           let lowestScore = Number.POSITIVE_INFINITY;
           for (let i = nextSeats.length - 1; i >= 0; i--) {
             const p = nextSeats[i];
             const sameCount = nextSeats.filter(
-              (x) => x.role !== 'hogger' && x.destination === p.destination
+              (x) => !isSeatHogger(x) && x.destination === p.destination
             ).length;
             const isOpen = p.destination !== null && openSet.has(p.destination) ? 10 : 0;
             const vipBonus = p.isVip ? 3 : 0;
@@ -3626,21 +3963,30 @@ export class GameCore {
           }
         }
 
+        if (hoggersKicked > 0) {
+          this.matchHoggersEvicted += hoggersKicked;
+          this.bridge.playSound('hogger_evict');
+          this.shakeTimeLeft = Math.max(this.shakeTimeLeft, 0.42);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 6.5);
+        }
+
         this.reviveUsed = true;
         this.vipFailed = false;
         this.adContext = null;
         this.screen = 'PLAYING';
+        this.bridge.hideBannerAd?.();
         this.beginTrainArrival();
         this.broadcastUncle('revive', { force: true });
         this.flashBanner(
-          clearedCount > 0
-            ? `站务大叔紧急疏通！+15秒并清出 ${clearedCount} 人空位！`
-            : '站务大叔吹哨延停！+15秒停靠时间！',
+          hoggersKicked > 0
+            ? `站务大叔全力清场！踢飞 ${hoggersKicked} 名霸座、腾出空位并延停 +25 秒！`
+            : clearedCount > 0
+              ? `站务大叔紧急疏通！+25秒并清出 ${clearedCount} 人空位！`
+              : '站务大叔吹哨延停！+25秒停靠时间！',
           'emerald'
         );
       },
-    };
-    this.screen = 'SIMULATED_AD';
+    });
   }
 
   public watchCheckInAd(): void {
@@ -3648,10 +3994,7 @@ export class GameCore {
     const curTask = normalizeDailyTaskForToday(this.save.dailyTask, todayKey);
     if (!curTask.checkedInToday || curTask.checkInAdClaimed) return;
     this.dailyTaskModalOpen = false;
-    this.previousScreenBeforeAd = 'TITLE_MENU';
-    this.adCountdown = 3;
-    this.adAccum = 0;
-    this.adContext = {
+    this.launchRewardedAd('double_checkin', 'TITLE_MENU', {
       kind: 'double_checkin',
       baseTickets: DAILY_TASK_CONFIG.checkInAdTickets,
       onComplete: () => {
@@ -3659,10 +4002,10 @@ export class GameCore {
         this.persistSave((prev) => applyDailyTaskProgress(prev, { checkInAd: true }).nextSave);
         this.adContext = null;
         this.screen = 'TITLE_MENU';
+        this.bridge.showBannerAd?.('menu_bottom');
         this.dailyTaskModalOpen = true;
       },
-    };
-    this.screen = 'SIMULATED_AD';
+    });
   }
 
   public completeAd(): void {
@@ -3676,6 +4019,13 @@ export class GameCore {
     this.screen = this.previousScreenBeforeAd;
     if (this.previousScreenBeforeAd === 'TITLE_MENU') {
       this.dailyTaskModalOpen = true;
+      this.bridge.showBannerAd?.('menu_bottom');
+    } else if (
+      this.previousScreenBeforeAd === 'VICTORY' ||
+      this.previousScreenBeforeAd === 'GAME_OVER' ||
+      this.previousScreenBeforeAd === 'ENDLESS_OVER'
+    ) {
+      this.bridge.showBannerAd?.('modal_bottom');
     }
   }
 
@@ -3792,6 +4142,118 @@ export class GameCore {
     this.draftName = cleaned;
     this.editingName = false;
     this.persistSave((prev) => ({ ...prev, playerName: cleaned }));
+  }
+
+  public cyclePlayerCity(): void {
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.save.lastCityChangeDate === today) {
+      this.flashToast('每个赛区每天只可更改一次，明天再来吧！', false);
+      return;
+    }
+    const curr = this.save.playerCity || '重庆地铁环线';
+    const idx = METRO_CITIES.indexOf(curr as MetroCityName);
+    const nextIdx = (idx >= 0 ? idx + 1 : 0) % METRO_CITIES.length;
+    const nextCity = METRO_CITIES[nextIdx];
+    this.persistSave((prev) => ({ ...prev, playerCity: nextCity, lastCityChangeDate: today }));
+    this.bridge.playSound('click');
+    this.flashToast(`已切换至【${nextCity}】！`, true);
+  }
+
+  /* ==================== MORNING RUSH REPORT & SHARE HOOK ==================== */
+  private buildMorningRushReport(outcome: 'victory' | 'fail'): MorningRushBattleReport {
+    this.lastSettlementOutcome = outcome;
+    this.reportSeedVariant = Math.floor(this.clockTime * 10) + this.delivered + this.maxCombo;
+    const report = generateMorningRushBattleReport({
+      outcome,
+      isEndless: this.isEndless,
+      levelId: this.currentLevelId,
+      routeName: this.routeName,
+      delivered: this.delivered,
+      stopsCleared: this.stopsCleared,
+      maxCombo: this.maxCombo,
+      hoggersEvicted: this.matchHoggersEvicted,
+      cuttersStopped: this.matchCuttersStopped,
+      propsUsedCount:
+        this.usedProps.swap + this.usedProps.remove + this.usedProps.shout + this.usedProps.hint,
+      endTimeLeft: this.timeLeft,
+      victoryStars: this.victoryStars,
+      reviveUsed: this.reviveUsed,
+      dialect: this.save.dialect ?? 'mandarin',
+      seedVariant: this.reportSeedVariant,
+    });
+    this.morningBattleReport = report;
+    return report;
+  }
+
+  public openShareReportModal(): void {
+    if (!this.morningBattleReport) {
+      this.buildMorningRushReport(this.screen === 'VICTORY' ? 'victory' : 'fail');
+    }
+    this.shareReportModalOpen = true;
+    this.bridge.playSound('prop');
+  }
+
+  public closeShareReportModal(): void {
+    this.shareReportModalOpen = false;
+    this.bridge.playSound('click');
+  }
+
+  public cycleReportDialect(): void {
+    const current = this.save.dialect ?? 'mandarin';
+    const nextIdx = (DIALECT_ORDER.indexOf(current) + 1) % DIALECT_ORDER.length;
+    const nextDialect = DIALECT_ORDER[nextIdx];
+    this.persistSave((prev) => ({ ...prev, dialect: nextDialect }));
+    this.reportSeedVariant += 1;
+    this.morningBattleReport = generateMorningRushBattleReport({
+      outcome: this.lastSettlementOutcome,
+      isEndless: this.isEndless,
+      levelId: this.currentLevelId,
+      routeName: this.routeName,
+      delivered: this.delivered,
+      stopsCleared: this.stopsCleared,
+      maxCombo: this.maxCombo,
+      hoggersEvicted: this.matchHoggersEvicted,
+      cuttersStopped: this.matchCuttersStopped,
+      propsUsedCount:
+        this.usedProps.swap + this.usedProps.remove + this.usedProps.shout + this.usedProps.hint,
+      endTimeLeft: this.timeLeft,
+      victoryStars: this.victoryStars,
+      reviveUsed: this.reviveUsed,
+      dialect: nextDialect,
+      seedVariant: this.reportSeedVariant,
+    });
+    this.bridge.playSound('click');
+  }
+
+  public async triggerShareBattleReport(): Promise<void> {
+    const report =
+      this.morningBattleReport ??
+      this.buildMorningRushReport(this.screen === 'VICTORY' ? 'victory' : 'fail');
+    const payload: ShareReportPayload = {
+      title: report.shareTitle,
+      query: report.shareQuery,
+      copyText: report.copyText,
+    };
+
+    const res = this.bridge.shareBattleReport
+      ? await this.bridge.shareBattleReport(payload)
+      : ({ shared: true, channel: 'preview' } satisfies ShareReportResult);
+
+    let bonusNote = '';
+    if (!this.shareReportBonusClaimed) {
+      this.shareReportBonusClaimed = true;
+      this.persistSave((prev) => ({ ...prev, tickets: prev.tickets + 5 }));
+      bonusNote = '（赠 +5 票根）';
+    }
+
+    this.bridge.playSound('victory');
+    if (res.channel === 'wechat') {
+      this.flashToast(`已调起微信转发调度战报${bonusNote}`, true);
+    } else if (res.channel === 'clipboard') {
+      this.flashToast(`战报金句已复制，快发群里炫耀${bonusNote}`, true);
+    } else {
+      this.flashToast(`今日地铁调度战报已生成${bonusNote}`, true);
+    }
   }
 
   /* ==================== READ-ONLY COMPUTED HELPERS ==================== */

@@ -1,5 +1,16 @@
-import type { BroadcastDialect, SaveData } from '../../../../packages/core/src/index';
+import type {
+  BannerAdPlacement,
+  BroadcastDialect,
+  IaaAdUnitConfig,
+  InterstitialAdPlacement,
+  RewardedAdPlacement,
+  RewardedAdShowResult,
+  SaveData,
+  ShareReportPayload,
+  ShareReportResult,
+} from '../../../../packages/core/src/index';
 import type { SoundEffectName } from '../core/GameCore';
+import { resolveDefaultIaaConfig } from './IaaConfig';
 
 export interface CanvasMetrics {
   canvas: HTMLCanvasElement;
@@ -31,6 +42,7 @@ export interface IPlatformAdapter {
   onTouchStart(cb: TouchHandler): () => void;
   onTouchMove(cb: TouchHandler): () => void;
   onTouchEnd(cb: TouchHandler): () => void;
+  onTouchCancel(cb: () => void): () => void;
   onScrollWheel(cb: WheelHandler): () => void;
   saveData(key: string, value: string): void;
   loadData(key: string): string | null;
@@ -50,6 +62,42 @@ export interface IPlatformAdapter {
     onConfirm: (value: string) => void
   ): void;
   stopTextInput(): void;
+  configureAds(config: IaaAdUnitConfig): void;
+  hasRealRewardedAd(placement: RewardedAdPlacement): boolean;
+  showRewardedAd(placement: RewardedAdPlacement): Promise<RewardedAdShowResult>;
+  showBannerAd(placement: BannerAdPlacement): void;
+  hideBannerAd(): void;
+  showInterstitialAd(placement: InterstitialAdPlacement): Promise<boolean>;
+  shareBattleReport(payload: ShareReportPayload): Promise<ShareReportResult>;
+}
+
+interface WxRewardedVideoAd {
+  load: () => Promise<void>;
+  show: () => Promise<void>;
+  onLoad: (cb: () => void) => void;
+  offLoad?: (cb: () => void) => void;
+  onError: (cb: (err: { errCode?: number; errMsg?: string }) => void) => void;
+  offError?: (cb: (err: { errCode?: number; errMsg?: string }) => void) => void;
+  onClose: (cb: (res?: { isEnded?: boolean }) => void) => void;
+  offClose?: (cb: (res?: { isEnded?: boolean }) => void) => void;
+  destroy?: () => void;
+}
+
+interface WxBannerAd {
+  style: { left: number; top: number; width: number; height?: number };
+  show: () => Promise<void>;
+  hide: () => void;
+  destroy: () => void;
+  onResize?: (cb: (res: { width: number; height: number }) => void) => void;
+  onError?: (cb: (err: { errCode?: number; errMsg?: string }) => void) => void;
+}
+
+interface WxInterstitialAd {
+  load?: () => Promise<void>;
+  show: () => Promise<void>;
+  onError?: (cb: (err: { errCode?: number; errMsg?: string }) => void) => void;
+  onClose?: (cb: () => void) => void;
+  destroy?: () => void;
 }
 
 interface WxMiniGameGlobal {
@@ -83,7 +131,25 @@ interface WxMiniGameGlobal {
     onKeyboardConfirm?: (cb: (res: { value: string }) => void) => void;
     offKeyboardInput?: () => void;
     offKeyboardConfirm?: () => void;
+    createRewardedVideoAd?: (opts: { adUnitId: string }) => WxRewardedVideoAd;
+    createBannerAd?: (opts: {
+      adUnitId: string;
+      adIntervals?: number;
+      style: { left: number; top: number; width: number };
+    }) => WxBannerAd;
+    createInterstitialAd?: (opts: { adUnitId: string }) => WxInterstitialAd;
+    shareAppMessage?: (opts: { title: string; imageUrl?: string; query?: string }) => void;
+    onShareAppMessage?: (cb: () => { title: string; imageUrl?: string; query?: string }) => void;
+    showShareMenu?: (opts?: { withShareTicket?: boolean; menus?: string[] }) => void;
   };
+}
+
+interface ExternalWebIaaBridge {
+  hasRealRewardedAd?: (placement: RewardedAdPlacement) => boolean;
+  showRewardedAd?: (placement: RewardedAdPlacement) => Promise<RewardedAdShowResult>;
+  showBannerAd?: (placement: BannerAdPlacement) => void;
+  hideBannerAd?: () => void;
+  showInterstitialAd?: (placement: InterstitialAdPlacement) => Promise<boolean>;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -98,14 +164,18 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
   private touchStartListeners = new Set<TouchHandler>();
   private touchMoveListeners = new Set<TouchHandler>();
   private touchEndListeners = new Set<TouchHandler>();
+  private touchCancelListeners = new Set<() => void>();
   private wheelListeners = new Set<WheelHandler>();
 
   private audioCtx: AudioContext | null = null;
   private decodedBuffers = new Map<SoundEffectName, AudioBuffer>();
   private muted = false;
   private mouseDown = false;
+  private cachedRect: DOMRect | null = null;
 
   private activeKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private adConfig: IaaAdUnitConfig = resolveDefaultIaaConfig();
+  private activeBannerPlacement: BannerAdPlacement | null = null;
 
   constructor(canvasId = 'gameCanvas') {
     const el = document.getElementById(canvasId);
@@ -127,7 +197,15 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
 
     window.addEventListener('resize', () => {
       this.metrics = this.recomputeMetrics();
+      this.cachedRect = null;
     });
+    window.addEventListener(
+      'scroll',
+      () => {
+        this.cachedRect = null;
+      },
+      { passive: true }
+    );
 
     this.bindInputEvents();
   }
@@ -135,12 +213,13 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
   private recomputeMetrics(): CanvasMetrics {
     const cssWidth = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 375);
     const cssHeight = Math.max(480, window.innerHeight || document.documentElement.clientHeight || 667);
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     this.canvas.width = Math.round(cssWidth * dpr);
     this.canvas.height = Math.round(cssHeight * dpr);
     this.canvas.style.width = `${cssWidth}px`;
     this.canvas.style.height = `${cssHeight}px`;
+    this.cachedRect = null;
 
     const isWideDesktop = cssWidth > cssHeight * 0.78;
     let logicalWidth: number;
@@ -187,7 +266,10 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
   }
 
   private toLogicalPoint(clientX: number, clientY: number, id: number): TouchEventPoint {
-    const rect = this.canvas.getBoundingClientRect();
+    if (!this.cachedRect || this.cachedRect.width === 0) {
+      this.cachedRect = this.canvas.getBoundingClientRect();
+    }
+    const rect = this.cachedRect;
     const nx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
     const ny = rect.height > 0 ? (clientY - rect.top) / rect.height : 0;
     return {
@@ -200,6 +282,7 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
   private bindInputEvents(): void {
     this.canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
+      this.cachedRect = this.canvas.getBoundingClientRect();
       this.mouseDown = true;
       this.unlockAudioContext();
       const pt = this.toLogicalPoint(e.clientX, e.clientY, 0);
@@ -223,6 +306,7 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
       'touchstart',
       (e) => {
         e.preventDefault();
+        this.cachedRect = this.canvas.getBoundingClientRect();
         this.unlockAudioContext();
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
@@ -260,6 +344,20 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
     );
 
     this.canvas.addEventListener(
+      'touchcancel',
+      () => {
+        this.mouseDown = false;
+        this.touchCancelListeners.forEach((cb) => cb());
+      },
+      { passive: true }
+    );
+
+    window.addEventListener('blur', () => {
+      this.mouseDown = false;
+      this.touchCancelListeners.forEach((cb) => cb());
+    });
+
+    this.canvas.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
@@ -294,6 +392,11 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
   public onTouchEnd(cb: TouchHandler): () => void {
     this.touchEndListeners.add(cb);
     return () => this.touchEndListeners.delete(cb);
+  }
+
+  public onTouchCancel(cb: () => void): () => void {
+    this.touchCancelListeners.add(cb);
+    return () => this.touchCancelListeners.delete(cb);
   }
 
   public onScrollWheel(cb: WheelHandler): () => void {
@@ -391,40 +494,68 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
       }
     }
 
-    // Compact fallback synthesis
-    const playTone = (freq: number, dur: number, type: OscillatorType = 'square', delay = 0) => {
+    // Crisp arcade metro sound synthesis
+    const playTone = (
+      freq: number,
+      dur: number,
+      type: OscillatorType = 'square',
+      delay = 0,
+      vol = 0.06,
+      slideToFreq?: number
+    ) => {
       const now = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
-      gain.gain.setValueAtTime(0.06, now);
+      if (slideToFreq !== undefined) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideToFreq), now + dur);
+      }
+      gain.gain.setValueAtTime(vol, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + dur + 0.01);
     };
-    if (name === 'board') playTone(523, 0.07);
-    else if (name === 'alight') {
-      playTone(2093, 0.04, 'sine', 0);
-      playTone(659, 0.08, 'triangle', 0.05);
-      playTone(880, 0.1, 'triangle', 0.11);
+
+    if (name === 'board') {
+      playTone(784, 0.035, 'triangle', 0, 0.065);
+      playTone(1046, 0.05, 'sine', 0.025, 0.055);
+    } else if (name === 'alight') {
+      playTone(1760, 0.04, 'sine', 0, 0.06);
+      playTone(659, 0.07, 'triangle', 0.04, 0.065);
+      playTone(988, 0.11, 'triangle', 0.09, 0.07);
     } else if (name === 'combo') {
-      playTone(659, 0.06, 'square', 0);
-      playTone(880, 0.06, 'square', 0.06);
-      playTone(1174, 0.14, 'triangle', 0.12);
+      const pitchMult = Math.min(1.5, 1 + Math.max(0, combo - 2) * 0.11);
+      playTone(659 * pitchMult, 0.055, 'square', 0, 0.055);
+      playTone(880 * pitchMult, 0.06, 'square', 0.05, 0.06);
+      playTone(1174 * pitchMult, 0.08, 'triangle', 0.10, 0.075);
+      playTone(1568 * pitchMult, 0.14, 'sine', 0.15, 0.07);
+    } else if (name === 'hogger_evict') {
+      playTone(220, 0.08, 'sawtooth', 0, 0.08);
+      playTone(580, 0.24, 'sawtooth', 0.07, 0.085, 130);
+      playTone(1318, 0.09, 'square', 0.07, 0.06);
+    } else if (name === 'shout') {
+      playTone(523, 0.08, 'square', 0, 0.07);
+      playTone(659, 0.14, 'square', 0.07, 0.075);
+    } else if (name === 'thaw') {
+      playTone(1318, 0.05, 'sine', 0, 0.06);
+      playTone(1760, 0.08, 'sine', 0.045, 0.06);
     } else if (name === 'victory') {
-      [523, 659, 784, 1046].forEach((f, idx) => playTone(f, 0.1, 'square', idx * 0.08));
+      [523, 659, 784, 1046].forEach((f, idx) => playTone(f, 0.11, 'square', idx * 0.08, 0.065));
     } else if (name === 'fail') {
-      playTone(320, 0.14, 'sawtooth', 0);
-      playTone(210, 0.22, 'sawtooth', 0.14);
+      playTone(320, 0.14, 'sawtooth', 0, 0.07);
+      playTone(210, 0.22, 'sawtooth', 0.14, 0.07);
     } else if (name === 'cut_in') {
-      playTone(880, 0.06, 'sawtooth', 0);
-      playTone(660, 0.06, 'sawtooth', 0.07);
-      playTone(988, 0.09, 'sawtooth', 0.14);
+      playTone(880, 0.06, 'sawtooth', 0, 0.065);
+      playTone(660, 0.06, 'sawtooth', 0.07, 0.065);
+      playTone(988, 0.09, 'sawtooth', 0.14, 0.07);
+    } else if (name === 'prop') {
+      playTone(740, 0.04, 'triangle', 0, 0.06);
+      playTone(988, 0.06, 'triangle', 0.035, 0.06);
     } else {
-      playTone(760, 0.04, 'triangle', 0);
+      playTone(760, 0.04, 'triangle', 0, 0.05);
     }
   }
 
@@ -506,6 +637,66 @@ export class WebCanvasPlatformAdapter implements IPlatformAdapter {
       this.activeKeyHandler = null;
     }
   }
+
+  public configureAds(config: IaaAdUnitConfig): void {
+    this.adConfig = {
+      rewarded: { ...(this.adConfig.rewarded ?? {}), ...(config.rewarded ?? {}) },
+      banner: { ...(this.adConfig.banner ?? {}), ...(config.banner ?? {}) },
+      interstitial: { ...(this.adConfig.interstitial ?? {}), ...(config.interstitial ?? {}) },
+    };
+  }
+
+  private getExternalWebBridge(): ExternalWebIaaBridge | undefined {
+    return (globalThis as unknown as { __GAME_IAA_BRIDGE__?: ExternalWebIaaBridge })
+      .__GAME_IAA_BRIDGE__;
+  }
+
+  public hasRealRewardedAd(placement: RewardedAdPlacement): boolean {
+    const ext = this.getExternalWebBridge();
+    if (ext?.hasRealRewardedAd) return ext.hasRealRewardedAd(placement);
+    if (ext?.showRewardedAd) return true;
+    return false;
+  }
+
+  public async showRewardedAd(placement: RewardedAdPlacement): Promise<RewardedAdShowResult> {
+    const ext = this.getExternalWebBridge();
+    if (ext?.showRewardedAd) {
+      return ext.showRewardedAd(placement);
+    }
+    return { supported: false, rewarded: false };
+  }
+
+  public showBannerAd(placement: BannerAdPlacement): void {
+    this.activeBannerPlacement = placement;
+    const ext = this.getExternalWebBridge();
+    ext?.showBannerAd?.(placement);
+  }
+
+  public hideBannerAd(): void {
+    this.activeBannerPlacement = null;
+    const ext = this.getExternalWebBridge();
+    ext?.hideBannerAd?.();
+  }
+
+  public async showInterstitialAd(placement: InterstitialAdPlacement): Promise<boolean> {
+    const ext = this.getExternalWebBridge();
+    if (ext?.showInterstitialAd) {
+      return ext.showInterstitialAd(placement);
+    }
+    return false;
+  }
+
+  public async shareBattleReport(payload: ShareReportPayload): Promise<ShareReportResult> {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(payload.copyText);
+        return { shared: true, channel: 'clipboard' };
+      }
+    } catch {
+      // Clipboard may be blocked in embedded iframe; canvas poster preview remains interactive
+    }
+    return { shared: true, channel: 'preview' };
+  }
 }
 
 /**
@@ -519,9 +710,22 @@ export class WeChatPlatformAdapter implements IPlatformAdapter {
   private metrics: CanvasMetrics;
   private muted = false;
   private audioUrlMap = new Map<SoundEffectName, string>();
+  private adConfig: IaaAdUnitConfig = resolveDefaultIaaConfig();
+  private rewardedAds = new Map<string, WxRewardedVideoAd>();
+  private bannerAds = new Map<string, WxBannerAd>();
+  private activeBannerUnitId: string | null = null;
+  private interstitialAds = new Map<string, WxInterstitialAd>();
+  private windowWidth = 375;
+  private windowHeight = 667;
+  private safeBottomPx = 0;
 
-  constructor(wxApi: NonNullable<WxMiniGameGlobal['wx']>) {
+  constructor(wxApi: NonNullable<WxMiniGameGlobal['wx']>, adConfig?: IaaAdUnitConfig) {
     this.wxApi = wxApi;
+    if (adConfig) this.configureAds(adConfig);
+    this.wxApi.showShareMenu?.({ withShareTicket: true, menus: ['shareAppMessage', 'shareTimeline'] });
+    this.wxApi.onShareAppMessage?.(() => ({
+      title: '下一站不许挤！快来挑战早高峰地铁极限调度！',
+    }));
     this.canvas = wxApi.createCanvas ? wxApi.createCanvas() : (document.getElementById('gameCanvas') as HTMLCanvasElement);
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('WeChat canvas 2D context unavailable');
@@ -540,6 +744,9 @@ export class WeChatPlatformAdapter implements IPlatformAdapter {
     const capsule = wxApi.getMenuButtonBoundingClientRect?.();
     const topClearPx = capsule ? Math.max(safeTopPx, capsule.bottom + 4) : safeTopPx;
     const safeBottomPx = info.safeArea ? Math.max(0, info.windowHeight - info.safeArea.bottom) : 0;
+    this.windowWidth = info.windowWidth || 375;
+    this.windowHeight = info.windowHeight || 667;
+    this.safeBottomPx = safeBottomPx;
 
     const logicalWidth = 375;
     const logicalHeight = clamp(Math.round(375 * (info.windowHeight / info.windowWidth)), 520, 960);
@@ -599,6 +806,10 @@ export class WeChatPlatformAdapter implements IPlatformAdapter {
     this.wxApi.onTouchEnd?.((res) => {
       for (const t of res.changedTouches) cb(this.mapTouch(t.clientX, t.clientY, t.identifier));
     });
+    return () => {};
+  }
+
+  public onTouchCancel(): () => void {
     return () => {};
   }
 
@@ -701,6 +912,203 @@ export class WeChatPlatformAdapter implements IPlatformAdapter {
     this.wxApi.offKeyboardInput?.();
     this.wxApi.offKeyboardConfirm?.();
     this.wxApi.hideKeyboard?.();
+  }
+
+  public configureAds(config: IaaAdUnitConfig): void {
+    this.adConfig = {
+      rewarded: { ...(this.adConfig.rewarded ?? {}), ...(config.rewarded ?? {}) },
+      banner: { ...(this.adConfig.banner ?? {}), ...(config.banner ?? {}) },
+      interstitial: { ...(this.adConfig.interstitial ?? {}), ...(config.interstitial ?? {}) },
+    };
+  }
+
+  private resolveRewardedAdUnitId(placement: RewardedAdPlacement): string | undefined {
+    const id = this.adConfig.rewarded?.[placement] ?? this.adConfig.rewarded?.default;
+    return id && id.trim() ? id.trim() : undefined;
+  }
+
+  private resolveBannerAdUnitId(placement: BannerAdPlacement): string | undefined {
+    const id = this.adConfig.banner?.[placement] ?? this.adConfig.banner?.default;
+    return id && id.trim() ? id.trim() : undefined;
+  }
+
+  private resolveInterstitialAdUnitId(placement: InterstitialAdPlacement): string | undefined {
+    const id = this.adConfig.interstitial?.[placement] ?? this.adConfig.interstitial?.default;
+    return id && id.trim() ? id.trim() : undefined;
+  }
+
+  public hasRealRewardedAd(placement: RewardedAdPlacement): boolean {
+    return (
+      typeof this.wxApi.createRewardedVideoAd === 'function' &&
+      Boolean(this.resolveRewardedAdUnitId(placement))
+    );
+  }
+
+  public showRewardedAd(placement: RewardedAdPlacement): Promise<RewardedAdShowResult> {
+    const adUnitId = this.resolveRewardedAdUnitId(placement);
+    if (!adUnitId || typeof this.wxApi.createRewardedVideoAd !== 'function') {
+      return Promise.resolve({ supported: false, rewarded: false });
+    }
+
+    let videoAd = this.rewardedAds.get(adUnitId);
+    if (!videoAd) {
+      videoAd = this.wxApi.createRewardedVideoAd({ adUnitId });
+      this.rewardedAds.set(adUnitId, videoAd);
+    }
+
+    return new Promise<RewardedAdShowResult>((resolve) => {
+      let settled = false;
+      const prevMuted = this.muted;
+      this.setMuted(true);
+
+      const cleanup = () => {
+        this.setMuted(prevMuted);
+        videoAd?.offClose?.(onClose);
+        videoAd?.offError?.(onError);
+      };
+
+      const onClose = (res?: { isEnded?: boolean }) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const ended = res ? Boolean(res.isEnded) : true;
+        resolve({ supported: true, rewarded: ended, cancelled: !ended });
+      };
+
+      const onError = (err: { errCode?: number; errMsg?: string }) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({
+          supported: true,
+          rewarded: false,
+          error: err?.errMsg ?? `ad_error_${err?.errCode ?? 'unknown'}`,
+        });
+      };
+
+      videoAd!.onClose(onClose);
+      videoAd!.onError(onError);
+
+      videoAd!
+        .show()
+        .catch(() => videoAd!.load().then(() => videoAd!.show()))
+        .catch((err: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({
+            supported: true,
+            rewarded: false,
+            error: err instanceof Error ? err.message : 'rewarded_show_failed',
+          });
+        });
+    });
+  }
+
+  public showBannerAd(placement: BannerAdPlacement): void {
+    const adUnitId = this.resolveBannerAdUnitId(placement);
+    if (!adUnitId || typeof this.wxApi.createBannerAd !== 'function') return;
+
+    if (this.activeBannerUnitId && this.activeBannerUnitId !== adUnitId) {
+      this.hideBannerAd();
+    }
+
+    let banner = this.bannerAds.get(adUnitId);
+    if (!banner) {
+      const targetW = Math.min(340, Math.max(300, Math.round(this.windowWidth * 0.9)));
+      const left = Math.round((this.windowWidth - targetW) / 2);
+      banner = this.wxApi.createBannerAd({
+        adUnitId,
+        adIntervals: 30,
+        style: {
+          left,
+          top: Math.max(0, this.windowHeight - this.safeBottomPx - 110),
+          width: targetW,
+        },
+      });
+      banner.onResize?.((size) => {
+        if (!banner) return;
+        banner.style.left = Math.round((this.windowWidth - size.width) / 2);
+        banner.style.top = Math.max(0, this.windowHeight - this.safeBottomPx - size.height);
+      });
+      banner.onError?.(() => {});
+      this.bannerAds.set(adUnitId, banner);
+    }
+
+    this.activeBannerUnitId = adUnitId;
+    banner.show().catch(() => {});
+  }
+
+  public hideBannerAd(): void {
+    if (!this.activeBannerUnitId) return;
+    const banner = this.bannerAds.get(this.activeBannerUnitId);
+    banner?.hide();
+    this.activeBannerUnitId = null;
+  }
+
+  public async showInterstitialAd(placement: InterstitialAdPlacement): Promise<boolean> {
+    const adUnitId = this.resolveInterstitialAdUnitId(placement);
+    if (!adUnitId || typeof this.wxApi.createInterstitialAd !== 'function') {
+      return false;
+    }
+
+    let interstitial = this.interstitialAds.get(adUnitId);
+    if (!interstitial) {
+      interstitial = this.wxApi.createInterstitialAd({ adUnitId });
+      interstitial.onError?.(() => {});
+      this.interstitialAds.set(adUnitId, interstitial);
+    }
+
+    try {
+      await interstitial.show();
+      return true;
+    } catch {
+      try {
+        await interstitial.load?.();
+        await interstitial.show();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  public async shareBattleReport(payload: ShareReportPayload): Promise<ShareReportResult> {
+    let imageUrl: string | undefined;
+    try {
+      const wxCanvas = this.canvas as unknown as {
+        toTempFilePathSync?: (opts: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+          destWidth: number;
+          destHeight: number;
+        }) => string;
+      };
+      if (typeof wxCanvas.toTempFilePathSync === 'function') {
+        imageUrl = wxCanvas.toTempFilePathSync({
+          x: 0,
+          y: 0,
+          width: this.canvas.width,
+          height: this.canvas.height,
+          destWidth: 500,
+          destHeight: 400,
+        });
+      }
+    } catch {
+      imageUrl = undefined;
+    }
+
+    if (typeof this.wxApi.shareAppMessage === 'function') {
+      this.wxApi.shareAppMessage({
+        title: payload.title,
+        imageUrl,
+        query: payload.query,
+      });
+      return { shared: true, channel: 'wechat' };
+    }
+    return { shared: false, channel: 'preview' };
   }
 }
 

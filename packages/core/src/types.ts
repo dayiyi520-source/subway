@@ -199,6 +199,8 @@ export interface SaveData {
   dialect?: BroadcastDialect;
   vipMissedStreak: number; // 连续未触发重要人物的关卡次数（>5关升至50%，>10关下关100%必出）
   playerName?: string;
+  playerCity?: string;
+  lastCityChangeDate?: string;
   lastCheckInDate?: string;
   ownedProps?: PropCounts;
   unlockedTrainModels?: TrainModelId[];
@@ -208,9 +210,93 @@ export interface SaveData {
   dailyTask?: DailyTaskState;
 }
 
+export type RewardedAdPlacement =
+  | 'revive'
+  | 'double_victory'
+  | 'double_checkin'
+  | 'prop_refill';
+
+export type BannerAdPlacement =
+  | 'menu_bottom'
+  | 'level_select_bottom'
+  | 'modal_bottom';
+
+export type InterstitialAdPlacement = 'next_level';
+
+export interface IaaAdUnitConfig {
+  rewarded?: Partial<Record<RewardedAdPlacement, string>> & { default?: string };
+  banner?: Partial<Record<BannerAdPlacement, string>> & { default?: string };
+  interstitial?: Partial<Record<InterstitialAdPlacement, string>> & { default?: string };
+}
+
+export interface RewardedAdShowResult {
+  supported: boolean;
+  rewarded: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
 export interface AdRewardContext {
-  kind: 'revive' | 'double_tickets' | 'double_checkin';
+  kind: 'revive' | 'double_tickets' | 'double_checkin' | 'prop_refill';
   baseTickets?: number;
+  propId?: keyof PropCounts;
   rewardSummary?: string;
   onComplete: () => void;
+}
+
+export type MorningRushMoodKey =
+  | 'clutch'
+  | 'revive'
+  | 'evict'
+  | 'combo'
+  | 'cutter'
+  | 'zero_prop'
+  | 'endless'
+  | 'smooth'
+  | 'fail';
+
+export interface MorningRushBattleReportInput {
+  outcome: 'victory' | 'fail';
+  isEndless: boolean;
+  levelId: number;
+  routeName: string;
+  delivered: number;
+  stopsCleared: number;
+  maxCombo: number;
+  hoggersEvicted: number;
+  cuttersStopped: number;
+  propsUsedCount: number;
+  endTimeLeft: number | null;
+  victoryStars: number;
+  reviveUsed: boolean;
+  dialect: BroadcastDialect;
+  seedVariant?: number;
+}
+
+export interface MorningRushBattleReport {
+  mood: MorningRushMoodKey;
+  lineTag: string;
+  achievementBadge: string;
+  personaTitle: string;
+  summaryLine: string;
+  dialect: BroadcastDialect;
+  dialectLabel: string;
+  dialectQuote: string;
+  accentTone: 'gold' | 'emerald' | 'rose' | 'sky';
+  stats: Array<{ label: string; value: string }>;
+  shareTitle: string;
+  shareQuery: string;
+  copyText: string;
+  seedVariant: number;
+}
+
+export interface ShareReportPayload {
+  title: string;
+  query: string;
+  copyText: string;
+}
+
+export interface ShareReportResult {
+  shared: boolean;
+  channel: 'wechat' | 'clipboard' | 'preview';
 }

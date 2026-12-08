@@ -31,7 +31,8 @@ export type PixelIconId =
   | 'tv_ad'
   | 'home'
   | 'star'
-  | 'trophy';
+  | 'trophy'
+  | 'share';
 
 export const ALL_PIXEL_ICON_IDS: readonly PixelIconId[] = [
   'pause',
@@ -65,6 +66,7 @@ export const ALL_PIXEL_ICON_IDS: readonly PixelIconId[] = [
   'home',
   'star',
   'trophy',
+  'share',
 ] as const;
 
 export interface PixelIconOptions {
@@ -554,6 +556,22 @@ export function drawPixelIcon(
       px(12, 4, 2, 2, '#F59E0B');
       px(7, 9, 2, 3, '#F59E0B');
       px(5, 12, 6, 2, '#D97706');
+      break;
+    }
+
+    case 'share': {
+      const box = primary ?? '#E2E8F0';
+      const arrow = accent ?? '#FACC15';
+      px(2, 7, 10, 7, outline);
+      px(3, 8, 8, 5, '#1E293B');
+      px(3, 8, 2, 5, box);
+      px(9, 10, 2, 3, box);
+      px(3, 11, 8, 2, box);
+      px(8, 2, 6, 6, outline);
+      px(9, 2, 5, 2, arrow);
+      px(12, 2, 2, 5, arrow);
+      px(7, 5, 2, 2, arrow);
+      px(9, 4, 2, 2, arrow);
       break;
     }
   }

@@ -22,6 +22,7 @@ apps/minigame-car/native/
 .ohmygame-install-pending
 
 .ohmygame/
+.aistudio/
 
 # WeChat DevTools / local build artifacts
 apps/minigame-car/project.config.json

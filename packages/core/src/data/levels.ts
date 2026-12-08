@@ -617,7 +617,7 @@ export function createLevels(): LevelConfig[] {
     else if (id === 8) highlights.push('金牌快递小哥同列连送 +5票根/+2s');
     else if (id === 9) highlights.push('手拉手小情侣登场：必须一次留够 2 个空座');
     else if (id === 10) highlights.push('早高峰小高潮：双对情侣+熊孩子，留心车厢余座！');
-    else if (id === 12) highlights.push('霸座者占座不消！快点【广播驱逐】请走');
+    else if (id === 12) highlights.push('霸座者占座不消！用【请下车】触发广播轰飞');
     else if (id === 14) highlights.push('急诊白衣护士：车厢紧迫时自动 +5 秒');
     else if (id === 15) highlights.push('枢纽小 Boss：雨天打伞盲盒 + 大人物 VIP 变站');
     else if (id === 18) highlights.push('站务督察拿大喇叭上车：立刻 +4 秒');

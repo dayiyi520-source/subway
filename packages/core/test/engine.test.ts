@@ -352,7 +352,7 @@ test('revive from seat-full deadlock unclogs seats, preserves parity, and allows
   assert.ok(!next.events.some((e) => e.type === 'rejected'));
 });
 
-test('revive kicks seat hogger permanently and clears enough space for a hand-in-hand pair', () => {
+test('revive kicks all seat hoggers permanently, clears at least 3 free seats, and adds 25 seconds', () => {
   const pairA = p('park', { pairId: 'p1', profession: 'pupil' });
   const pairB = p('park', { pairId: 'p1', profession: 'pupil' });
   const lv = level({
@@ -362,7 +362,7 @@ test('revive kicks seat hogger permanently and clears enough space for a hand-in
     targetDelivered: 9,
     lanes: [
       [p(null, { role: 'hogger' }), pairA, pairB],
-      [p('park')],
+      [p(null, { role: 'hogger' })],
       [p('beach')],
       [p('beach')],
       [p('campus')],
@@ -370,18 +370,20 @@ test('revive kicks seat hogger permanently and clears enough space for a hand-in
     ],
   });
   let { state } = createGame(lv, { promoteVip: false });
-  ({ state } = board(state, 0)); // hogger boards
-  ({ state } = board(state, 1));
+  ({ state } = board(state, 0)); // hogger 1 boards
+  ({ state } = board(state, 1)); // hogger 2 boards
   ({ state } = board(state, 2));
   ({ state } = board(state, 3));
   ({ state } = board(state, 4));
   ({ state } = board(state, 5));
   assert.equal(state.status, 'lost');
 
-  const revived = reduce(state, { type: 'revive', seconds: 15 });
+  const prevTime = state.timeLeft ?? 0;
+  const revived = reduce(state, { type: 'revive' });
   assert.equal(revived.state.status, 'playing');
   assert.ok(!revived.state.seats.some((x) => x.role === 'hogger'));
-  assert.ok(revived.state.maxSeats - getUsedSeats(revived.state.seats) >= 2);
+  assert.ok(revived.state.maxSeats - getUsedSeats(revived.state.seats) >= 3);
+  assert.equal(revived.state.timeLeft, Math.max(25, prevTime + 25));
   // Hand-in-hand pair on lane 0 can now board immediately
   assert.equal(canBoardLane(revived.state, 0), true);
 });

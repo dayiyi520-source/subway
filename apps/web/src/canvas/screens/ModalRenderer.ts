@@ -1,18 +1,23 @@
 import {
   DAILY_TASK_CONFIG,
+  formatChineseDate,
+  getTodayDateKey,
   STREAK_MILESTONES,
   TOTAL_LEVELS,
 } from '../../../../../packages/core/src/index';
 import type { GameCore } from '../../core/GameCore';
 import {
+  drawHazardStripes,
   drawPixelBox,
   drawPixelButton,
   drawProgressBar,
   drawStar,
+  drawTextEllipsis,
   fontSpec,
   wrapTextLines,
 } from '../CanvasPrimitives';
 import { drawPixelIcon, type PixelIconId } from '../CanvasIcons';
+import { drawPixelPassenger } from '../CanvasSprites';
 import type { HitRegionRegistry, Rect } from '../HitRegionRegistry';
 
 /* ==================== 1. DAILY TASKS & STREAK MODAL ==================== */
@@ -291,6 +296,24 @@ export function renderPauseModal(
 }
 
 /* ==================== 4. VICTORY MODAL ==================== */
+function getReportTonePalette(tone: 'gold' | 'emerald' | 'rose' | 'sky'): {
+  border: string;
+  badgeBg: string;
+  badgeText: string;
+  titleColor: string;
+} {
+  if (tone === 'gold') {
+    return { border: '#FACC15', badgeBg: '#B45309', badgeText: '#FEF08A', titleColor: '#FDE047' };
+  }
+  if (tone === 'rose') {
+    return { border: '#FB7185', badgeBg: '#9F1239', badgeText: '#FFE4E6', titleColor: '#FDA4AF' };
+  }
+  if (tone === 'sky') {
+    return { border: '#38BDF8', badgeBg: '#0369A1', badgeText: '#E0F2FE', titleColor: '#7DD3FC' };
+  }
+  return { border: '#34D399', badgeBg: '#065F46', badgeText: '#D1FAE5', titleColor: '#6EE7B7' };
+}
+
 export function renderVictoryModal(
   ctx: CanvasRenderingContext2D,
   core: GameCore,
@@ -301,8 +324,10 @@ export function renderVictoryModal(
   ctx.fillRect(frame.x, frame.y, frame.w, frame.h);
   hits.addButton('vic-backdrop', frame, () => {});
 
-  const modalW = Math.min(324, frame.w - 28);
-  const modalH = 330;
+  const report = core.morningBattleReport;
+  const showDoubleBtn = !core.alreadyDoubled;
+  const modalW = Math.min(334, frame.w - 22);
+  const modalH = Math.min(showDoubleBtn ? 378 : 332, frame.h - 24);
   const modalRect: Rect = {
     x: frame.x + (frame.w - modalW) / 2,
     y: frame.y + (frame.h - modalH) / 2,
@@ -312,59 +337,137 @@ export function renderVictoryModal(
   drawPixelBox(ctx, modalRect, '#1E293B', { borderColor: '#34D399', borderWidth: 3, shadowOffset: 4 });
 
   ctx.fillStyle = '#34D399';
-  ctx.font = fontSpec(19, 800);
+  ctx.font = fontSpec(17, 800);
   ctx.textAlign = 'center';
-  ctx.fillText(`第 ${core.currentLevelId} 关准点抵达！`, modalRect.x + modalW / 2, modalRect.y + 30);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`第 ${core.currentLevelId} 关准点抵达！`, modalRect.x + modalW / 2, modalRect.y + 24);
 
   for (let s = 1; s <= 3; s++) {
-    drawStar(ctx, modalRect.x + modalW / 2 + (s - 2) * 34, modalRect.y + 68, 13, s <= core.victoryStars);
+    drawStar(ctx, modalRect.x + modalW / 2 + (s - 2) * 32, modalRect.y + 54, 12, s <= core.victoryStars);
   }
 
   const rewardText = `本趟奖励：+${core.victoryTickets} 票根 · 最高 ${core.maxCombo} 连消`;
   ctx.fillStyle = '#FCD34D';
-  ctx.font = fontSpec(13.5, 800, true);
+  ctx.font = fontSpec(12.5, 800, true);
   const rTextW = ctx.measureText(rewardText).width;
-  const rStartX = modalRect.x + (modalW - (14 + 5 + rTextW)) / 2;
-  drawPixelIcon(ctx, 'ticket', rStartX + 7, modalRect.y + 107.5, 13);
+  const rStartX = modalRect.x + (modalW - (13 + 5 + rTextW)) / 2;
+  drawPixelIcon(ctx, 'ticket', rStartX + 6.5, modalRect.y + 82, 12);
   ctx.textAlign = 'left';
-  ctx.fillText(rewardText, rStartX + 19, modalRect.y + 108);
+  ctx.fillText(rewardText, rStartX + 18, modalRect.y + 82.5);
   ctx.textAlign = 'center';
 
-  if (!core.alreadyDoubled) {
-    const dblRect: Rect = { x: modalRect.x + 20, y: modalRect.y + 132, w: modalW - 40, h: 42 };
+  // 早高峰情绪成就战报卡
+  const cardRect: Rect = { x: modalRect.x + 14, y: modalRect.y + 98, w: modalW - 28, h: 108 };
+  if (report) {
+    const pal = getReportTonePalette(report.accentTone);
+    drawPixelBox(ctx, cardRect, '#0F172A', {
+      borderColor: pal.border,
+      borderWidth: 2,
+      shadowOffset: 2,
+      radius: 2,
+    });
+
+    // Top row: Emotion badge + Persona Title + Poster hint
+    const badgeW = Math.min(82, Math.max(60, report.achievementBadge.length * 12 + 16));
+    const badgeRect: Rect = { x: cardRect.x + 8, y: cardRect.y + 8, w: badgeW, h: 18 };
+    drawPixelBox(ctx, badgeRect, pal.badgeBg, { borderColor: pal.border, borderWidth: 1, shadowOffset: 0, radius: 2 });
+    ctx.fillStyle = pal.badgeText;
+    ctx.font = fontSpec(9.5, 800);
+    ctx.textAlign = 'center';
+    ctx.fillText(report.achievementBadge, badgeRect.x + badgeW / 2, badgeRect.y + 9.5);
+
+    ctx.fillStyle = pal.titleColor;
+    ctx.font = fontSpec(12, 800);
+    ctx.textAlign = 'left';
+    drawTextEllipsis(
+      ctx,
+      `「${report.personaTitle}」`,
+      badgeRect.x + badgeW + 6,
+      cardRect.y + 17,
+      cardRect.w - badgeW - 22
+    );
+
+    // Middle summary line
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = fontSpec(10.5, 700);
+    const sumLines = wrapTextLines(ctx, report.summaryLine, cardRect.w - 18).slice(0, 2);
+    sumLines.forEach((ln, idx) => {
+      ctx.fillText(ln, cardRect.x + 9, cardRect.y + 39 + idx * 14);
+    });
+
+    // Bottom dialect quote strip
+    const quoteStrip: Rect = { x: cardRect.x + 7, y: cardRect.y + 72, w: cardRect.w - 14, h: 28 };
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(quoteStrip.x, quoteStrip.y, quoteStrip.w, quoteStrip.h);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(quoteStrip.x, quoteStrip.y, quoteStrip.w, quoteStrip.h);
+    drawPixelIcon(ctx, 'megaphone', quoteStrip.x + 12, quoteStrip.y + 14, 11);
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = fontSpec(9.5, 700);
+    drawTextEllipsis(
+      ctx,
+      `${report.dialectLabel}：「${report.dialectQuote}」`,
+      quoteStrip.x + 22,
+      quoteStrip.y + 14.5,
+      quoteStrip.w - 28
+    );
+
+    hits.addButton('vic-report-card', cardRect, () => core.openShareReportModal());
+  }
+
+  let curY = modalRect.y + 216;
+  if (showDoubleBtn) {
+    const dblRect: Rect = { x: modalRect.x + 16, y: curY, w: modalW - 32, h: 38 };
     drawPixelButton(
       ctx,
       dblRect,
       `看激励视频 · 票根翻倍 (+${core.victoryTickets})`,
       '#D97706',
       hits.activePressId === 'vic-double',
-      { fontSize: 12, icon: 'tv_ad', iconSize: 13 }
+      { fontSize: 11.5, icon: 'tv_ad', iconSize: 13 }
     );
     hits.addButton('vic-double', dblRect, () => core.watchDoubleVictoryAd());
+    curY += 46;
   }
 
-  const nextRect: Rect = { x: modalRect.x + 20, y: modalRect.y + 188, w: modalW - 40, h: 44 };
+  // Primary row: Share Battle Report + Next Level
+  const shareW = Math.floor((modalW - 38) * 0.44);
+  const nextW = modalW - 38 - shareW;
+  const shareRect: Rect = { x: modalRect.x + 16, y: curY, w: shareW, h: 42 };
+  const nextRect: Rect = { x: shareRect.x + shareW + 6, y: curY, w: nextW, h: 42 };
+  drawPixelButton(
+    ctx,
+    shareRect,
+    core.shareReportBonusClaimed ? '晒调度战报' : '晒战报 +5票',
+    '#0284C7',
+    hits.activePressId === 'vic-share',
+    { fontSize: 11.5, icon: 'share', iconSize: 12 }
+  );
+  hits.addButton('vic-share', shareRect, () => core.openShareReportModal());
+
   const hasNext = core.currentLevelId < TOTAL_LEVELS;
   drawPixelButton(
     ctx,
     nextRect,
-    hasNext ? `下一关 (第 ${core.currentLevelId + 1} 关)` : '全 120 关圆满通关！',
+    hasNext ? `下一关 (第${core.currentLevelId + 1}关)` : '120关圆满通关',
     '#16A34A',
     hits.activePressId === 'vic-next',
-    { fontSize: 14, icon: hasNext ? 'play' : 'trophy', iconSize: 13 }
+    { fontSize: 12.5, icon: hasNext ? 'play' : 'trophy', iconSize: 12 }
   );
   hits.addButton('vic-next', nextRect, () => (hasNext ? core.nextCampaignLevel() : core.openLevelSelect()));
+  curY += 50;
 
-  const halfW = Math.floor((modalW - 48) / 2);
-  const retryR: Rect = { x: modalRect.x + 20, y: modalRect.y + 248, w: halfW, h: 38 };
-  const menuR: Rect = { x: modalRect.x + 28 + halfW, y: modalRect.y + 248, w: halfW, h: 38 };
+  const halfW = Math.floor((modalW - 40) / 2);
+  const retryR: Rect = { x: modalRect.x + 16, y: curY, w: halfW, h: 34 };
+  const menuR: Rect = { x: modalRect.x + 24 + halfW, y: curY, w: halfW, h: 34 };
   drawPixelButton(ctx, retryR, '重玩本关', '#2563EB', hits.activePressId === 'vic-retry', {
-    fontSize: 12,
+    fontSize: 11.5,
     icon: 'retry',
     iconSize: 12,
   });
   drawPixelButton(ctx, menuR, '返回大厅', '#475569', hits.activePressId === 'vic-menu', {
-    fontSize: 12,
+    fontSize: 11.5,
     icon: 'home',
     iconSize: 12,
   });
@@ -383,8 +486,10 @@ export function renderFailModal(
   ctx.fillRect(frame.x, frame.y, frame.w, frame.h);
   hits.addButton('fail-backdrop', frame, () => {});
 
-  const modalW = Math.min(324, frame.w - 28);
-  const modalH = 320;
+  const report = core.morningBattleReport;
+  const showRevive = !core.reviveUsed;
+  const modalW = Math.min(334, frame.w - 22);
+  const modalH = Math.min(showRevive ? 344 : 292, frame.h - 24);
   const modalRect: Rect = {
     x: frame.x + (frame.w - modalW) / 2,
     y: frame.y + (frame.h - modalH) / 2,
@@ -398,48 +503,287 @@ export function renderFailModal(
   });
 
   ctx.fillStyle = core.vipFailed ? '#FCD34D' : '#F87171';
-  ctx.font = fontSpec(18, 800);
+  ctx.font = fontSpec(17, 800);
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText(
     core.isEndless ? `末班车停运 · 通关 ${core.stopsCleared} 站` : '早高峰调度受阻！',
     modalRect.x + modalW / 2,
-    modalRect.y + 32
+    modalRect.y + 26
   );
 
   ctx.fillStyle = '#E2E8F0';
-  ctx.font = fontSpec(11.5, 600);
-  const reasonLines = wrapTextLines(ctx, core.failReason || '列车未能准点发车！', modalW - 36);
-  reasonLines.slice(0, 3).forEach((ln, idx) => {
-    ctx.fillText(ln, modalRect.x + modalW / 2, modalRect.y + 66 + idx * 17);
+  ctx.font = fontSpec(11, 600);
+  const reasonLines = wrapTextLines(ctx, core.failReason || '列车未能准点发车！', modalW - 32);
+  reasonLines.slice(0, 2).forEach((ln, idx) => {
+    ctx.fillText(ln, modalRect.x + modalW / 2, modalRect.y + 52 + idx * 15);
   });
 
-  if (!core.reviveUsed) {
-    const reviveR: Rect = { x: modalRect.x + 20, y: modalRect.y + 136, w: modalW - 40, h: 48 };
+  // Compact 早高峰抗压战报 strip
+  if (report) {
+    const pal = getReportTonePalette(report.accentTone);
+    const stripR: Rect = { x: modalRect.x + 14, y: modalRect.y + 84, w: modalW - 28, h: 66 };
+    drawPixelBox(ctx, stripR, '#14192D', {
+      borderColor: pal.border,
+      borderWidth: 1.5,
+      shadowOffset: 1,
+      radius: 2,
+    });
+
+    const badgeW = Math.min(80, Math.max(58, report.achievementBadge.length * 12 + 14));
+    const badgeR: Rect = { x: stripR.x + 8, y: stripR.y + 8, w: badgeW, h: 17 };
+    drawPixelBox(ctx, badgeR, pal.badgeBg, { borderColor: pal.border, borderWidth: 1, shadowOffset: 0, radius: 2 });
+    ctx.fillStyle = pal.badgeText;
+    ctx.font = fontSpec(9, 800);
+    ctx.textAlign = 'center';
+    ctx.fillText(report.achievementBadge, badgeR.x + badgeW / 2, badgeR.y + 9);
+
+    ctx.fillStyle = pal.titleColor;
+    ctx.font = fontSpec(11.5, 800);
+    ctx.textAlign = 'left';
+    drawTextEllipsis(ctx, `「${report.personaTitle}」`, badgeR.x + badgeW + 6, stripR.y + 17, stripR.w - badgeW - 20);
+
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = fontSpec(10, 600);
+    drawTextEllipsis(
+      ctx,
+      `${report.dialectLabel}：「${report.dialectQuote}」`,
+      stripR.x + 8,
+      stripR.y + 44,
+      stripR.w - 16
+    );
+    hits.addButton('fail-report-card', stripR, () => core.openShareReportModal());
+  }
+
+  let curY = modalRect.y + 162;
+  if (showRevive) {
+    const reviveR: Rect = { x: modalRect.x + 16, y: curY, w: modalW - 32, h: 48 };
     drawPixelButton(
       ctx,
       reviveR,
       '看广告找大叔复活翻盘！',
       '#EA580C',
       hits.activePressId === 'fail-revive',
-      { fontSize: 13.5, icon: 'megaphone', iconSize: 13, subLabel: '紧急疏通车厢空位 + 延停 15 秒' }
+      { fontSize: 13, icon: 'megaphone', iconSize: 13, subLabel: '踢飞全部霸座 · 至少腾3空位 · 延停25秒' }
     );
     hits.addButton('fail-revive', reviveR, () => core.watchReviveAd());
+    curY += 56;
   }
 
-  const retryR: Rect = { x: modalRect.x + 20, y: modalRect.y + 200, w: modalW - 40, h: 42 };
-  const menuR: Rect = { x: modalRect.x + 20, y: modalRect.y + 254, w: modalW - 40, h: 38 };
+  const retryR: Rect = { x: modalRect.x + 16, y: curY, w: modalW - 32, h: 38 };
   drawPixelButton(ctx, retryR, '再试一次', '#2563EB', hits.activePressId === 'fail-retry', {
-    fontSize: 14,
+    fontSize: 13.5,
     icon: 'retry',
     iconSize: 13,
   });
-  drawPixelButton(ctx, menuR, '返回大厅', '#475569', hits.activePressId === 'fail-menu', {
-    fontSize: 12.5,
-    icon: 'home',
-    iconSize: 13,
-  });
   hits.addButton('fail-retry', retryR, () => core.retryLevel());
+  curY += 46;
+
+  const shareW = Math.floor((modalW - 38) * 0.46);
+  const menuW = modalW - 38 - shareW;
+  const shareR: Rect = { x: modalRect.x + 16, y: curY, w: shareW, h: 34 };
+  const menuR: Rect = { x: shareR.x + shareW + 6, y: curY, w: menuW, h: 34 };
+  drawPixelButton(ctx, shareR, '晒受阻战报', '#0284C7', hits.activePressId === 'fail-share', {
+    fontSize: 11.5,
+    icon: 'share',
+    iconSize: 12,
+  });
+  drawPixelButton(ctx, menuR, '返回大厅', '#475569', hits.activePressId === 'fail-menu', {
+    fontSize: 11.5,
+    icon: 'home',
+    iconSize: 12,
+  });
+  hits.addButton('fail-share', shareR, () => core.openShareReportModal());
   hits.addButton('fail-menu', menuR, () => core.openTitleMenu());
+}
+
+/* ==================== 5B. MORNING RUSH BATTLE REPORT SHARE POSTER ==================== */
+export function renderBattleReportModal(
+  ctx: CanvasRenderingContext2D,
+  core: GameCore,
+  hits: HitRegionRegistry,
+  frame: Rect
+): void {
+  const report = core.morningBattleReport;
+  if (!report) return;
+
+  ctx.fillStyle = 'rgba(6, 10, 20, 0.88)';
+  ctx.fillRect(frame.x, frame.y, frame.w, frame.h);
+  hits.addButton('report-backdrop', frame, () => {});
+
+  const pal = getReportTonePalette(report.accentTone);
+  const modalW = Math.min(342, frame.w - 20);
+  const modalH = Math.min(454, frame.h - 24);
+  const modalRect: Rect = {
+    x: frame.x + (frame.w - modalW) / 2,
+    y: frame.y + (frame.h - modalH) / 2,
+    w: modalW,
+    h: modalH,
+  };
+
+  drawPixelBox(ctx, modalRect, '#18223A', {
+    borderColor: pal.border,
+    borderWidth: 3,
+    shadowOffset: 5,
+    radius: 3,
+  });
+
+  // Top retro metro ticket hazard header
+  drawHazardStripes(
+    ctx,
+    { x: modalRect.x + 4, y: modalRect.y + 4, w: modalW - 8, h: 7 },
+    '#FACC15',
+    '#0F172A'
+  );
+
+  const dateStr = formatChineseDate(getTodayDateKey());
+  ctx.fillStyle = '#FCD34D';
+  ctx.font = fontSpec(13.5, 800);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`今日地铁调度战报 · ${dateStr}`, modalRect.x + 14, modalRect.y + 28);
+
+  const closeR: Rect = { x: modalRect.x + modalW - 38, y: modalRect.y + 15, w: 26, h: 24 };
+  drawPixelButton(ctx, closeR, '', '#DC2626', hits.activePressId === 'report-close', {
+    icon: 'close',
+    iconSize: 12,
+  });
+  hits.addButton('report-close', closeR, () => core.closeShareReportModal());
+
+  // Ticket stub notches on left & right edges
+  ctx.fillStyle = '#060A14';
+  ctx.fillRect(modalRect.x - 2, modalRect.y + 132, 7, 14);
+  ctx.fillRect(modalRect.x + modalW - 5, modalRect.y + 132, 7, 14);
+
+  // Persona Stamp & Summary Headline Card
+  const heroRect: Rect = { x: modalRect.x + 14, y: modalRect.y + 46, w: modalW - 28, h: 94 };
+  drawPixelBox(ctx, heroRect, '#0F172A', {
+    borderColor: pal.border,
+    borderWidth: 2,
+    shadowOffset: 2,
+    radius: 2,
+  });
+
+  const badgeW = Math.min(92, Math.max(66, report.achievementBadge.length * 12 + 18));
+  const badgeR: Rect = { x: heroRect.x + 10, y: heroRect.y + 10, w: badgeW, h: 20 };
+  drawPixelBox(ctx, badgeR, pal.badgeBg, { borderColor: pal.border, borderWidth: 1.5, shadowOffset: 0, radius: 2 });
+  ctx.fillStyle = pal.badgeText;
+  ctx.font = fontSpec(10, 800);
+  ctx.textAlign = 'center';
+  ctx.fillText(report.achievementBadge, badgeR.x + badgeW / 2, badgeR.y + 10.5);
+
+  const lineChipR: Rect = { x: heroRect.x + heroRect.w - 78, y: heroRect.y + 10, w: 68, h: 20 };
+  drawPixelBox(ctx, lineChipR, '#1E293B', { borderColor: '#475569', borderWidth: 1, shadowOffset: 0, radius: 2 });
+  ctx.fillStyle = '#93C5FD';
+  ctx.font = fontSpec(9.5, 800);
+  ctx.fillText(report.lineTag, lineChipR.x + 34, lineChipR.y + 10.5);
+
+  ctx.fillStyle = pal.titleColor;
+  ctx.font = fontSpec(16, 800);
+  ctx.textAlign = 'center';
+  drawTextEllipsis(ctx, `「${report.personaTitle}」`, heroRect.x + heroRect.w / 2, heroRect.y + 45, heroRect.w - 18);
+
+  ctx.fillStyle = '#F1F5F9';
+  ctx.font = fontSpec(11, 700);
+  const heroLines = wrapTextLines(ctx, report.summaryLine, heroRect.w - 20).slice(0, 2);
+  heroLines.forEach((ln, idx) => {
+    ctx.fillText(ln, heroRect.x + heroRect.w / 2, heroRect.y + 66 + idx * 14);
+  });
+
+  // 3-Column Pixel Stat Boxes
+  const statY = modalRect.y + 150;
+  const statGap = 6;
+  const statW = Math.floor((modalW - 28 - statGap * 2) / 3);
+  report.stats.forEach((st, idx) => {
+    const sr: Rect = { x: modalRect.x + 14 + idx * (statW + statGap), y: statY, w: statW, h: 52 };
+    drawPixelBox(ctx, sr, '#222E4D', { borderColor: '#334155', shadowOffset: 1, radius: 2 });
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = fontSpec(9.5, 700);
+    ctx.textAlign = 'center';
+    ctx.fillText(st.label, sr.x + statW / 2, sr.y + 16);
+    ctx.fillStyle = '#FDE047';
+    ctx.font = fontSpec(14, 800, true);
+    ctx.fillText(st.value, sr.x + statW / 2, sr.y + 36);
+  });
+
+  // Attendant Uncle Portrait + Dialect Golden Quote Card
+  const quoteBox: Rect = { x: modalRect.x + 14, y: modalRect.y + 212, w: modalW - 28, h: 112 };
+  drawPixelBox(ctx, quoteBox, '#1E293B', { borderColor: '#475569', shadowOffset: 2, radius: 2 });
+
+  const portraitBox: Rect = { x: quoteBox.x + 10, y: quoteBox.y + 16, w: 54, h: 66 };
+  drawPixelBox(ctx, portraitBox, '#0F172A', { borderColor: '#334155', shadowOffset: 0, radius: 2 });
+  drawPixelPassenger(
+    ctx,
+    { id: 'report-uncle', destination: null, profession: 'inspector', role: 'normal' },
+    portraitBox.x + portraitBox.w / 2,
+    portraitBox.y + portraitBox.h * 0.56,
+    40,
+    core.clockTime
+  );
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = fontSpec(8.5, 700);
+  ctx.textAlign = 'center';
+  ctx.fillText('站务大叔', quoteBox.x + 37, quoteBox.y + 94);
+
+  const speechX = quoteBox.x + 74;
+  const speechW = quoteBox.w - 84;
+  drawPixelIcon(ctx, 'megaphone', speechX + 7, quoteBox.y + 20, 12);
+  ctx.fillStyle = '#FACC15';
+  ctx.font = fontSpec(10.5, 800);
+  ctx.textAlign = 'left';
+  ctx.fillText(`${report.dialectLabel}金句`, speechX + 18, quoteBox.y + 20.5);
+
+  const switchDiaR: Rect = { x: quoteBox.x + quoteBox.w - 76, y: quoteBox.y + 10, w: 66, h: 21 };
+  drawPixelButton(ctx, switchDiaR, '换方言', '#1D4ED8', hits.activePressId === 'report-dialect', {
+    fontSize: 9.5,
+  });
+  hits.addButton('report-dialect', switchDiaR, () => core.cycleReportDialect());
+
+  ctx.fillStyle = '#FEF9C3';
+  ctx.font = fontSpec(11.5, 700);
+  const qLines = wrapTextLines(ctx, `「${report.dialectQuote}」`, speechW).slice(0, 3);
+  qLines.forEach((ln, idx) => {
+    ctx.fillText(ln, speechX, quoteBox.y + 45 + idx * 17);
+  });
+
+  // Footer: Player Name + Viral WeChat Share CTA + Back
+  const playerName = core.save.playerName?.trim() || '站台调度员';
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = fontSpec(9.5, 700);
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    `调度员：${playerName} · 下一站不许挤！`,
+    modalRect.x + modalW / 2,
+    modalRect.y + modalH - 106
+  );
+
+  const shareBtnR: Rect = { x: modalRect.x + 16, y: modalRect.y + modalH - 92, w: modalW - 32, h: 44 };
+  drawPixelButton(
+    ctx,
+    shareBtnR,
+    '转发微信好友炫耀战报',
+    '#16A34A',
+    hits.activePressId === 'report-share-now',
+    {
+      fontSize: 13.5,
+      icon: 'share',
+      iconSize: 14,
+      subLabel: core.shareReportBonusClaimed
+        ? '已领分享奖励 · 一键生成朋友圈/群聊战报'
+        : '首次分享本局战报立赠 +5 票根',
+    }
+  );
+  hits.addButton('report-share-now', shareBtnR, () => {
+    void core.triggerShareBattleReport();
+  });
+
+  const backR: Rect = { x: modalRect.x + 16, y: modalRect.y + modalH - 42, w: modalW - 32, h: 32 };
+  drawPixelButton(ctx, backR, '返回结算', '#475569', hits.activePressId === 'report-back', {
+    fontSize: 11.5,
+    icon: 'back',
+    iconSize: 11,
+  });
+  hits.addButton('report-back', backR, () => core.closeShareReportModal());
 }
 
 /* ==================== 6. SIMULATED REWARDED AD MODAL ==================== */
@@ -475,10 +819,12 @@ export function renderSimulatedAdModal(
 
   const desc =
     core.adContext?.kind === 'revive'
-      ? '完成后立即疏通车厢座位并延停 +15 秒！'
-      : core.adContext?.kind === 'double_tickets'
-        ? `完成后立刻双倍领取 +${core.adContext.baseTickets ?? 15} 票根！`
-        : '完成后立刻翻倍领取 +30 票根！';
+      ? '完成后踢飞全部霸座、清出至少 3 空位并延停 +25 秒！'
+      : core.adContext?.kind === 'prop_refill'
+        ? `完成后立刻${core.adContext.rewardSummary ?? '免费补给 1 次道具'}！`
+        : core.adContext?.kind === 'double_tickets'
+          ? `完成后立刻双倍领取 +${core.adContext.baseTickets ?? 15} 票根！`
+          : '完成后立刻翻倍领取 +30 票根！';
   ctx.fillStyle = '#CBD5E1';
   ctx.font = fontSpec(11.5, 600);
   ctx.fillText(desc, modalRect.x + modalW / 2, modalRect.y + 82);

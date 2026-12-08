@@ -1,6 +1,6 @@
 import { DIALECT_LABELS } from '../../../../packages/core/src/index';
 import { ResourceManager } from '../assets/ResourceManager';
-import { GameCore, PlatformBridge, VoiceBubblePrompt } from '../core/GameCore';
+import { GameCore, PlatformBridge, VoiceBubblePrompt, type ComboPopupState } from '../core/GameCore';
 import type { IPlatformAdapter } from '../platform/PlatformAdapter';
 import { drawNeonPixelHalo, drawPixelBox, fontSpec, wrapTextLines } from './CanvasPrimitives';
 import { drawPixelIcon, type PixelIconId } from './CanvasIcons';
@@ -12,6 +12,7 @@ import {
   type VoiceAnchorPoint,
 } from './screens/GameStageRenderer';
 import {
+  renderBattleReportModal,
   renderCheckInModal,
   renderFailModal,
   renderMechanicIntroModal,
@@ -62,7 +63,6 @@ export interface BottomDispatchZoneLayout {
   trainCabRect: Rect;
   seatAreaRect: Rect;
   attendantBarRect: Rect;
-  evictBtnRect: Rect;
   propsBarRect: Rect;
   propRects: Rect[];
 }
@@ -158,7 +158,6 @@ export class CanvasLayoutSystem {
       STAGE_ZONE_PERCENTS.broadcastBar.ph
     );
     const attendantBarRect = this.relRect(broadcastRect, 0.016, 0.04, 0.968, 0.92);
-    const evictBtnRect = this.relRect(attendantBarRect, 0.715, 0.10, 0.272, 0.80);
 
     // 4. 中部队列区 — 乘客队列从隔离线向下延伸
     const middleRect = this.relRect(
@@ -221,7 +220,6 @@ export class CanvasLayoutSystem {
         trainCabRect,
         seatAreaRect,
         attendantBarRect,
-        evictBtnRect,
         propsBarRect,
         propRects,
       },
@@ -470,10 +468,21 @@ export interface VoiceBubbleAnimState {
   alpha: number;
 }
 
+export interface BubblePlacement {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  tailDirection: 'down' | 'up';
+  tailX: number;
+  pivotX: number;
+  pivotY: number;
+}
+
 /**
  * 语音触发视觉气泡组件 (`VoiceBubbleComponent`)：
- * 在触发方言语音时，于对应乘客或广播大喇叭上方弹出像素风气泡（如“后面别挤了！”），
- * 并伴随缓慢上升 + 渐隐消失动画，全程零 DOM 纯 Canvas 渲染。
+ * 在触发方言语音时，于对应乘客或广播大喇叭附近弹出像素风气泡（如“后面别挤了！”），
+ * 严禁上浮遮挡顶部车厢座位与乘客形象，伴随轻微下沉 + 渐隐消失动画，全程零 DOM 纯 Canvas 渲染。
  */
 export class VoiceBubbleComponent {
   public static computeAnimation(bubble: VoiceBubblePrompt): VoiceBubbleAnimState {
@@ -484,10 +493,10 @@ export class VoiceBubbleComponent {
 
     // Quick crisp pixel pop-in (0 -> 0.16s)
     const popP = Math.max(0, Math.min(1, elapsed / 0.16));
-    const scale = 0.82 + 0.18 * (1 - Math.pow(1 - popP, 2));
+    const scale = 0.84 + 0.16 * (1 - Math.pow(1 - popP, 2));
 
-    // Gentle upward float across full lifetime (~30px total)
-    const riseY = progress === 0 ? 0 : -progress * 30;
+    // Gentle downward settle (~6px total) so bubbles never float upwards into the train carriage
+    const riseY = progress === 0 ? 0 : progress * 6;
 
     // Quick fade-in, hold solid, then smooth fade-out over the final 35%
     const alpha =
@@ -521,18 +530,84 @@ export class VoiceBubbleComponent {
     return anchors.megaphone;
   }
 
+  public static computeBubblePlacement(
+    target: VoiceAnchorPoint,
+    bubbleW: number,
+    bubbleH: number,
+    riseY: number,
+    stackLift: number,
+    frame: Rect,
+    stageLayout?: StageZoneLayout
+  ): BubblePlacement {
+    const trainCarriageRect = stageLayout?.bottomDispatchZone.trainCarriageRect;
+    const minSafeY = trainCarriageRect
+      ? trainCarriageRect.y + trainCarriageRect.h + 4
+      : frame.y + 8;
+    const maxSafeY = Math.max(minSafeY, frame.y + frame.h - bubbleH - 8);
+
+    const preferredAboveY = Math.round(target.topY - bubbleH - 10 - stackLift + riseY);
+    const fitsAboveWithoutCoveringCarriage = preferredAboveY >= minSafeY;
+
+    const tailDirection: 'down' | 'up' = fitsAboveWithoutCoveringCarriage ? 'down' : 'up';
+    const y = fitsAboveWithoutCoveringCarriage
+      ? Math.min(maxSafeY, preferredAboveY)
+      : Math.min(maxSafeY, Math.round(minSafeY + stackLift + riseY));
+
+    const maxRightX = frame.x + frame.w - bubbleW - 8;
+
+    const clampedX = Math.max(
+      frame.x + 8,
+      Math.min(maxRightX, Math.round(target.cx - bubbleW / 2))
+    );
+    const tailX = Math.max(
+      clampedX + 12,
+      Math.min(clampedX + bubbleW - 12, Math.round(target.cx))
+    );
+
+    return {
+      x: clampedX,
+      y,
+      w: bubbleW,
+      h: bubbleH,
+      tailDirection,
+      tailX,
+      pivotX: clampedX + bubbleW / 2,
+      pivotY: tailDirection === 'down' ? y + bubbleH : y,
+    };
+  }
+
+  public activeBubbleRects: Rect[] = [];
+
+  public clearActiveBounds(): void {
+    this.activeBubbleRects = [];
+  }
+
+  public isPointInBubble(x: number, y: number): boolean {
+    for (let i = 0; i < this.activeBubbleRects.length; i++) {
+      const r = this.activeBubbleRects[i];
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public render(
     ctx: CanvasRenderingContext2D,
     bubbles: VoiceBubblePrompt[],
     anchors: StageVoiceAnchors,
     frame: Rect,
-    clockTime: number
+    clockTime: number,
+    stageLayout?: StageZoneLayout
   ): void {
+    this.activeBubbleRects = [];
     if (!bubbles || bubbles.length === 0) return;
 
     const usedSlots: Array<{ cx: number; y: number }> = [];
 
-    for (const bubble of bubbles) {
+    // Cap visible bubbles to at most 1 latest prompt so screen never clutters
+    const visibleBubbles = bubbles.slice(-1);
+    for (const bubble of visibleBubbles) {
       if (bubble.ttl <= 0) continue;
       const anim = VoiceBubbleComponent.computeAnimation(bubble);
       if (anim.alpha <= 0.01) continue;
@@ -574,19 +649,18 @@ export class VoiceBubbleComponent {
               : `${DIALECT_LABELS[bubble.dialect] ?? '方言'}广播`;
 
       ctx.save();
-      ctx.font = fontSpec(11, 800);
-      const maxBubbleW = Math.min(frame.w - 24, 248);
-      const minBubbleW = 138;
-      const lines = wrapTextLines(ctx, bubble.text, maxBubbleW - 18).slice(0, 3);
+      ctx.font = fontSpec(10.5, 800);
+      const maxBubbleW = Math.min(frame.w - 24, 240);
+      const minBubbleW = 136;
+      const lines = wrapTextLines(ctx, bubble.text, maxBubbleW - 18).slice(0, 2);
       let widestLine = ctx.measureText(speakerTag).width + 24;
       for (const ln of lines) {
         widestLine = Math.max(widestLine, ctx.measureText(ln).width);
       }
-      const bubbleW = Math.max(minBubbleW, Math.min(maxBubbleW, Math.ceil(widestLine) + 22));
-      const lineH = 14;
-      const bubbleH = 22 + lines.length * lineH;
+      const bubbleW = Math.max(minBubbleW, Math.min(maxBubbleW, Math.ceil(widestLine) + 20));
+      const lineH = 13;
+      const bubbleH = 20 + lines.length * lineH;
 
-      // Stack upward gently if another active bubble sits right at the same anchor
       let stackLift = 0;
       for (const prev of usedSlots) {
         if (Math.abs(prev.cx - target.cx) < 110 && Math.abs(prev.y - target.topY) < 60) {
@@ -594,29 +668,30 @@ export class VoiceBubbleComponent {
         }
       }
 
-      const clampedX = Math.max(
-        frame.x + 8,
-        Math.min(frame.x + frame.w - bubbleW - 8, Math.round(target.cx - bubbleW / 2))
-      );
-      const baseBubbleY = Math.max(
-        frame.y + 8,
-        Math.round(target.topY - bubbleH - 12 - stackLift + anim.riseY)
+      const placement = VoiceBubbleComponent.computeBubblePlacement(
+        target,
+        bubbleW,
+        bubbleH,
+        anim.riseY,
+        stackLift,
+        frame,
+        stageLayout
       );
       usedSlots.push({ cx: target.cx, y: target.topY });
 
-      const tailX = Math.max(
-        clampedX + 12,
-        Math.min(clampedX + bubbleW - 12, Math.round(target.cx))
-      );
-      const pivotX = clampedX + bubbleW / 2;
-      const pivotY = baseBubbleY + bubbleH;
-
-      ctx.globalAlpha = anim.alpha;
-      ctx.translate(pivotX, pivotY);
+      ctx.globalAlpha = anim.alpha * 0.96;
+      ctx.translate(placement.pivotX, placement.pivotY);
       ctx.scale(anim.scale, anim.scale);
-      ctx.translate(-pivotX, -pivotY);
+      ctx.translate(-placement.pivotX, -placement.pivotY);
 
-      const boxRect: Rect = { x: clampedX, y: baseBubbleY, w: bubbleW, h: bubbleH };
+      const boxRect: Rect = {
+        x: placement.x,
+        y: placement.y,
+        w: placement.w,
+        h: placement.h,
+      };
+      this.activeBubbleRects.push(boxRect);
+      const tailX = placement.tailX;
 
       // Pixel-style bubble shadow + stepped outline
       ctx.fillStyle = '#14161C';
@@ -626,23 +701,35 @@ export class VoiceBubbleComponent {
       ctx.strokeStyle = bubbleAccent;
       ctx.lineWidth = 2;
       ctx.strokeRect(boxRect.x + 1, boxRect.y + 1, boxRect.w - 2, boxRect.h - 2);
-      // Outer pixel corner dark border
       ctx.strokeStyle = '#14161C';
       ctx.lineWidth = 1;
       ctx.strokeRect(boxRect.x, boxRect.y, boxRect.w, boxRect.h);
 
-      // Stepped pixel pointer tail pointing down at speaker / megaphone
-      const ty = boxRect.y + boxRect.h;
-      ctx.fillStyle = '#14161C';
-      ctx.fillRect(tailX - 5, ty, 10, 3);
-      ctx.fillRect(tailX - 3, ty + 3, 6, 3);
-      ctx.fillRect(tailX - 1, ty + 6, 2, 3);
-      ctx.fillStyle = bubbleAccent;
-      ctx.fillRect(tailX - 4, ty - 1, 8, 3);
-      ctx.fillRect(tailX - 2, ty + 2, 4, 3);
-      ctx.fillStyle = bubbleBg;
-      ctx.fillRect(tailX - 3, ty - 2, 6, 3);
-      ctx.fillRect(tailX - 1, ty + 1, 2, 2);
+      if (placement.tailDirection === 'down') {
+        const ty = boxRect.y + boxRect.h;
+        ctx.fillStyle = '#14161C';
+        ctx.fillRect(tailX - 5, ty, 10, 3);
+        ctx.fillRect(tailX - 3, ty + 3, 6, 3);
+        ctx.fillRect(tailX - 1, ty + 6, 2, 3);
+        ctx.fillStyle = bubbleAccent;
+        ctx.fillRect(tailX - 4, ty - 1, 8, 3);
+        ctx.fillRect(tailX - 2, ty + 2, 4, 3);
+        ctx.fillStyle = bubbleBg;
+        ctx.fillRect(tailX - 3, ty - 2, 6, 3);
+        ctx.fillRect(tailX - 1, ty + 1, 2, 2);
+      } else {
+        const ty = boxRect.y;
+        ctx.fillStyle = '#14161C';
+        ctx.fillRect(tailX - 5, ty - 3, 10, 3);
+        ctx.fillRect(tailX - 3, ty - 6, 6, 3);
+        ctx.fillRect(tailX - 1, ty - 9, 2, 3);
+        ctx.fillStyle = bubbleAccent;
+        ctx.fillRect(tailX - 4, ty - 2, 8, 3);
+        ctx.fillRect(tailX - 2, ty - 5, 4, 3);
+        ctx.fillStyle = bubbleBg;
+        ctx.fillRect(tailX - 3, ty - 1, 6, 3);
+        ctx.fillRect(tailX - 1, ty - 3, 2, 2);
+      }
 
       // Pixel header strip + procedural speaker icon + pulsing sound pixel indicator
       ctx.fillStyle = bubbleAccent;
@@ -654,7 +741,6 @@ export class VoiceBubbleComponent {
       ctx.textBaseline = 'middle';
       ctx.fillText(speakerTag, boxRect.x + 20, boxRect.y + 9.5);
 
-      // Tiny pixel sound wave bars on top-right of bubble header
       const pulse = Math.sin(clockTime * 14) > 0;
       ctx.fillStyle = '#FEF08A';
       ctx.fillRect(boxRect.x + boxRect.w - 13, boxRect.y + (pulse ? 6 : 8), 2, pulse ? 7 : 3);
@@ -662,13 +748,169 @@ export class VoiceBubbleComponent {
 
       // Dialect text lines
       ctx.fillStyle = '#0F172A';
-      ctx.font = fontSpec(11, 800);
+      ctx.font = fontSpec(10.5, 800);
       lines.forEach((line, idx) => {
-        ctx.fillText(line, boxRect.x + 8, boxRect.y + 26 + idx * lineH);
+        ctx.fillText(line, boxRect.x + 8, boxRect.y + 25 + idx * lineH);
       });
 
       ctx.restore();
     }
+  }
+}
+
+export interface ComboPopupAnimState {
+  elapsed: number;
+  progress: number;
+  scale: number;
+  offsetY: number;
+  alpha: number;
+}
+
+/**
+ * 像素风连击消除特效组件 (`ComboEffectOverlay`)：
+ * 在连续完成多次消除（combo >= 2）时，于屏幕中心绘制带有像素射线与霓虹描边的
+ * 像素风 Combo 数字弹窗，并计算短暂衰减的像素级屏幕抖动偏移。
+ */
+export class ComboEffectOverlay {
+  public static computeScreenShake(
+    shakeTimeLeft: number,
+    shakeIntensity: number,
+    clockTime: number
+  ): { x: number; y: number } {
+    if (shakeTimeLeft <= 0 || shakeIntensity <= 0) {
+      return { x: 0, y: 0 };
+    }
+    const decay = Math.min(1, shakeTimeLeft / 0.22);
+    const mag = shakeIntensity * decay;
+    const x = Math.round(Math.sin(clockTime * 78) * mag);
+    const y = Math.round(Math.cos(clockTime * 64) * mag * 0.72);
+    return { x, y };
+  }
+
+  public static computeAnimation(popup: ComboPopupState): ComboPopupAnimState {
+    const maxTtl = Math.max(0.3, popup.maxTtl || 1.15);
+    const remaining = Math.max(0, popup.ttl);
+    const elapsed = Math.max(0, maxTtl - remaining);
+    const progress = Math.max(0, Math.min(1, elapsed / maxTtl));
+
+    // Elastic pixel pop-in: 0 -> 0.14s overshoots to 1.26x, 0.14s -> 0.28s settles to 1.0x
+    let scale = 1;
+    if (elapsed < 0.14) {
+      const p = elapsed / 0.14;
+      scale = 0.65 + 0.61 * (1 - Math.pow(1 - p, 2));
+    } else if (elapsed < 0.28) {
+      const p = (elapsed - 0.14) / 0.14;
+      scale = 1.26 - 0.26 * p;
+    } else {
+      scale = 1 + Math.sin(elapsed * 18) * 0.025;
+    }
+
+    // Gentle upward float + crisp fade-out in final 30%
+    const offsetY = -Math.round(progress * 18);
+    const alpha =
+      progress <= 0.7
+        ? Math.min(1, Math.max(0.35, elapsed / 0.06))
+        : Math.max(0, Math.min(1, (1 - progress) / 0.3));
+
+    return { elapsed, progress, scale, offsetY, alpha };
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    popup: ComboPopupState | null,
+    frame: Rect,
+    clockTime: number
+  ): void {
+    if (!popup || popup.ttl <= 0 || popup.combo < 2) return;
+    const anim = ComboEffectOverlay.computeAnimation(popup);
+    if (anim.alpha <= 0.02) return;
+
+    const tier = popup.combo >= 4 ? 'hyper' : popup.combo === 3 ? 'super' : 'double';
+    const primary = tier === 'hyper' ? '#38BDF8' : tier === 'super' ? '#FB7185' : '#FACC15';
+    const accent = tier === 'hyper' ? '#A855F7' : tier === 'super' ? '#EA580C' : '#D97706';
+    const plateBg = tier === 'hyper' ? '#1E1B4B' : tier === 'super' ? '#450A0A' : '#1E293B';
+    const numColor = tier === 'hyper' ? '#E0F2FE' : tier === 'super' ? '#FFE4E6' : '#FEF08A';
+    const titleText =
+      popup.combo >= 4 ? '超级连击' : popup.combo === 3 ? '三连狂飙' : '连击消除';
+
+    const cx = Math.round(frame.x + frame.w * 0.5);
+    const cy = Math.round(frame.y + frame.h * 0.45 + anim.offsetY);
+    const boxW = Math.min(Math.round(frame.w * 0.58), 216);
+    const boxH = 74;
+
+    ctx.save();
+    ctx.globalAlpha = anim.alpha;
+    ctx.translate(cx, cy);
+    ctx.scale(anim.scale, anim.scale);
+
+    // 1. Radiating pixel sparks / starbursts around center popup
+    const sparkCount = 8;
+    const pulseShift = (Math.sin(clockTime * 22) + 1) * 3;
+    for (let i = 0; i < sparkCount; i++) {
+      const angle = (Math.PI * 2 * i) / sparkCount + anim.elapsed * 0.8;
+      const distX = Math.cos(angle) * (boxW * 0.54 + 10 + pulseShift);
+      const distY = Math.sin(angle) * (boxH * 0.56 + 8 + pulseShift);
+      const sz = i % 2 === 0 ? 5 : 3;
+      ctx.fillStyle = i % 2 === 0 ? primary : '#FFFFFF';
+      ctx.fillRect(Math.round(distX - sz / 2), Math.round(distY - sz / 2), sz, sz);
+    }
+
+    // 2. Stepped pixel drop-shadow & double neon frame
+    const bx = Math.round(-boxW / 2);
+    const by = Math.round(-boxH / 2);
+
+    ctx.fillStyle = '#090D16';
+    ctx.fillRect(bx + 4, by + 5, boxW, boxH);
+
+    // Outer neon border + inner pixel plate
+    ctx.fillStyle = primary;
+    ctx.fillRect(bx - 2, by - 2, boxW + 4, boxH + 4);
+    ctx.fillStyle = '#14161C';
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.fillStyle = plateBg;
+    ctx.fillRect(bx + 2, by + 2, boxW - 4, boxH - 4);
+
+    // Corner pixel rivets
+    ctx.fillStyle = primary;
+    ctx.fillRect(bx + 4, by + 4, 4, 4);
+    ctx.fillRect(bx + boxW - 8, by + 4, 4, 4);
+    ctx.fillRect(bx + 4, by + boxH - 8, 4, 4);
+    ctx.fillRect(bx + boxW - 8, by + boxH - 8, 4, 4);
+
+    // Top accent ribbon strip
+    const ribbonW = Math.round(boxW * 0.62);
+    const ribbonH = 18;
+    const rx = Math.round(-ribbonW / 2);
+    const ry = by - 9;
+    ctx.fillStyle = '#14161C';
+    ctx.fillRect(rx - 1, ry - 1, ribbonW + 2, ribbonH + 2);
+    ctx.fillStyle = accent;
+    ctx.fillRect(rx, ry, ribbonW, ribbonH);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = fontSpec(10, 800, true);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(titleText, 0, ry + ribbonH * 0.5 + 0.5);
+
+    // Main pixel COMBO label + giant stepped-outline number
+    const numStr = `x${popup.combo}`;
+    ctx.font = fontSpec(30, 800, true);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const numY = -2;
+    ctx.fillStyle = '#14161C';
+    ctx.fillText(numStr, -2, numY);
+    ctx.fillText(numStr, 2, numY);
+    ctx.fillText(numStr, 0, numY - 2);
+    ctx.fillText(numStr, 0, numY + 2);
+    ctx.fillStyle = numColor;
+    ctx.fillText(numStr, 0, numY);
+
+    ctx.font = fontSpec(10.5, 800, true);
+    ctx.fillStyle = primary;
+    ctx.fillText('COMBO', 0, by + boxH - 13);
+
+    ctx.restore();
   }
 }
 
@@ -682,6 +924,7 @@ export class CanvasApp {
   public readonly core: GameCore;
   private hits = new HitRegionRegistry();
   private voiceBubbleComponent = new VoiceBubbleComponent();
+  private comboEffectOverlay = new ComboEffectOverlay();
 
   private lastTimestamp = 0;
   private started = false;
@@ -698,6 +941,12 @@ export class CanvasApp {
       speakLine: (text, dialect) => this.platform.speakLine(text, dialect),
       syncCloudScore: (save) => this.platform.syncCloudScore(save),
       vibrate: (kind) => this.platform.vibrate(kind),
+      hasRealRewardedAd: (placement) => this.platform.hasRealRewardedAd(placement),
+      showRewardedAd: (placement) => this.platform.showRewardedAd(placement),
+      showBannerAd: (placement) => this.platform.showBannerAd(placement),
+      hideBannerAd: () => this.platform.hideBannerAd(),
+      showInterstitialAd: (placement) => this.platform.showInterstitialAd(placement),
+      shareBattleReport: (payload) => this.platform.shareBattleReport(payload),
     };
 
     this.core = new GameCore(bridge);
@@ -706,13 +955,23 @@ export class CanvasApp {
 
   private bindInput(): void {
     this.platform.onTouchStart((pt) => {
-      this.hits.handlePointerDown(pt.x, pt.y);
+      const bubbleBounds = this.voiceBubbleComponent.activeBubbleRects;
+      const clickedOnBubble = this.voiceBubbleComponent.isPointInBubble(pt.x, pt.y);
+      // 点击穿透检测：优先识别广播气泡下方对应的乘客卡片或按钮交互区
+      this.hits.handlePointerDown(pt.x, pt.y, bubbleBounds);
+      if (this.core.screen === 'PLAYING' || clickedOnBubble) {
+        this.core.dismissVoiceBubbles();
+        this.voiceBubbleComponent.clearActiveBounds();
+      }
     });
     this.platform.onTouchMove((pt) => {
       this.hits.handlePointerMove(pt.x, pt.y, this.core.scrollOffsets);
     });
     this.platform.onTouchEnd((pt) => {
-      this.hits.handlePointerUp(pt.x, pt.y);
+      this.hits.handlePointerUp(pt.x, pt.y, this.voiceBubbleComponent.activeBubbleRects);
+    });
+    this.platform.onTouchCancel(() => {
+      this.hits.handlePointerCancel();
     });
     this.platform.onScrollWheel((dx, dy, pt) => {
       this.hits.handleWheel(dx, dy, pt.x, pt.y, this.core.scrollOffsets);
@@ -723,6 +982,9 @@ export class CanvasApp {
     if (this.started) return;
     this.started = true;
     this.resources.preloadAll().catch(() => {});
+    if (this.core.screen === 'TITLE_MENU') {
+      this.platform.showBannerAd('menu_bottom');
+    }
 
     const step = (ts: number) => {
       const dt = this.lastTimestamp > 0 ? (ts - this.lastTimestamp) / 1000 : 1 / 60;
@@ -788,6 +1050,18 @@ export class CanvasApp {
       );
     } else {
       const stageLayout = CanvasLayoutSystem.computeStageLayout(frame, m.safeTop, m.safeBottom);
+      const shake = ComboEffectOverlay.computeScreenShake(
+        this.core.shakeTimeLeft,
+        this.core.shakeIntensity,
+        this.core.clockTime
+      );
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(frame.x, frame.y, frame.w, frame.h);
+      ctx.clip();
+      ctx.translate(shake.x, shake.y);
+
       const voiceAnchors = renderGameStage(
         ctx,
         this.core,
@@ -803,9 +1077,17 @@ export class CanvasApp {
           this.core.getActiveVoiceBubbles(),
           voiceAnchors,
           frame,
-          this.core.clockTime
+          this.core.clockTime,
+          stageLayout
         );
       }
+
+      ctx.restore();
+
+      if (screen === 'PLAYING' && !this.core.activeIntroModal) {
+        this.comboEffectOverlay.render(ctx, this.core.comboPopup, frame, this.core.clockTime);
+      }
+
       if (this.core.activeIntroModal && screen === 'PLAYING') {
         renderMechanicIntroModal(ctx, this.core, this.hits, frame);
       }
@@ -822,6 +1104,10 @@ export class CanvasApp {
 
     if (this.core.dailyTaskModalOpen) {
       renderCheckInModal(ctx, this.core, this.hits, frame);
+    }
+
+    if (this.core.shareReportModalOpen) {
+      renderBattleReportModal(ctx, this.core, this.hits, frame);
     }
 
     // Toast Notification (relative percentage positioning inside safe frame)

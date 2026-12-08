@@ -19,6 +19,11 @@ export interface ScrollZone {
   maxScroll: number;
 }
 
+export interface PassThroughHitResult {
+  hit: HitRegion | null;
+  passedThroughOverlay: boolean;
+}
+
 export class HitRegionRegistry {
   private regions: HitRegion[] = [];
   private scrollZones: ScrollZone[] = [];
@@ -72,6 +77,16 @@ export class HitRegionRegistry {
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
 
+  public isPointInsideRects(x: number, y: number, rects?: readonly Rect[]): boolean {
+    if (!rects || rects.length === 0) return false;
+    for (let i = rects.length - 1; i >= 0; i--) {
+      if (this.contains(rects[i], x, y)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private findTopHit(x: number, y: number): HitRegion | null {
     for (let i = this.regions.length - 1; i >= 0; i--) {
       const reg = this.regions[i];
@@ -80,6 +95,20 @@ export class HitRegionRegistry {
       }
     }
     return null;
+  }
+
+  /**
+   * 点击穿透检测：即使指针落在广播气泡等非阻断浮层区域内，
+   * 也优先穿透并识别下方实际可交互的乘客卡片或按钮区域。
+   */
+  public findHitWithPassThrough(
+    x: number,
+    y: number,
+    passThroughRects?: readonly Rect[]
+  ): PassThroughHitResult {
+    const passedThroughOverlay = this.isPointInsideRects(x, y, passThroughRects);
+    const hit = this.findTopHit(x, y);
+    return { hit, passedThroughOverlay };
   }
 
   private findScrollZone(x: number, y: number): ScrollZone | null {
@@ -91,7 +120,7 @@ export class HitRegionRegistry {
     return null;
   }
 
-  public handlePointerDown(x: number, y: number): void {
+  public handlePointerDown(x: number, y: number, passThroughRects?: readonly Rect[]): void {
     this.pointerDown = true;
     this.startX = x;
     this.startY = y;
@@ -99,7 +128,7 @@ export class HitRegionRegistry {
     this.lastY = y;
     this.movedDist = 0;
 
-    const hit = this.findTopHit(x, y);
+    const { hit } = this.findHitWithPassThrough(x, y, passThroughRects);
     if (hit && !hit.disabled) {
       this.activePressId = hit.id;
       this.activeDragRegion = hit.onDrag ? hit : null;
@@ -127,7 +156,8 @@ export class HitRegionRegistry {
       return;
     }
 
-    if (this.movedDist > 7) {
+    const cancelThreshold = this.activeScrollZone ? 8 : 24;
+    if (this.movedDist > cancelThreshold) {
       this.activePressId = null;
     }
 
@@ -141,9 +171,10 @@ export class HitRegionRegistry {
     }
   }
 
-  public handlePointerUp(x: number, y: number): void {
+  public handlePointerUp(x: number, y: number, passThroughRects?: readonly Rect[]): void {
     if (!this.pointerDown) return;
-    const wasTap = this.movedDist <= 9;
+    const tapTolerance = this.activeScrollZone || this.activeDragRegion ? 10 : 28;
+    const wasTap = this.movedDist <= tapTolerance;
     const pressId = this.activePressId;
 
     this.pointerDown = false;
@@ -152,14 +183,21 @@ export class HitRegionRegistry {
     this.activeDragRegion = null;
 
     if (wasTap) {
-      const hit = this.findTopHit(x, y);
-      if (hit && !hit.disabled && hit.onClick && (!pressId || hit.id === pressId)) {
+      const { hit } = this.findHitWithPassThrough(x, y, passThroughRects);
+      if (hit && !hit.disabled && hit.onClick && (!pressId || hit.id === pressId || hit.id.startsWith('board-lane-'))) {
         hit.onClick();
-      } else if (!hit && pressId) {
+      } else if (pressId) {
         const prev = this.regions.find((r) => r.id === pressId && !r.disabled);
         prev?.onClick?.();
       }
     }
+  }
+
+  public handlePointerCancel(): void {
+    this.pointerDown = false;
+    this.activePressId = null;
+    this.activeScrollZone = null;
+    this.activeDragRegion = null;
   }
 
   public handleWheel(

@@ -16,14 +16,22 @@ function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
 }
 
+const shadeHexCache = new Map<string, string>();
+
 /** Shift a #RRGGBB hex color brighter (+delta) or darker (-delta) for 3-tone pixel shading. */
 function shadeHex(hex: string, delta: number): string {
+  const key = `${hex}|${delta}`;
+  const cached = shadeHexCache.get(key);
+  if (cached !== undefined) return cached;
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return hex;
   const r = clampByte(parseInt(clean.slice(0, 2), 16) + delta);
   const g = clampByte(parseInt(clean.slice(2, 4), 16) + delta);
   const b = clampByte(parseInt(clean.slice(4, 6), 16) + delta);
-  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+  const res = `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+  if (shadeHexCache.size > 128) shadeHexCache.clear();
+  shadeHexCache.set(key, res);
+  return res;
 }
 
 /**
@@ -226,19 +234,14 @@ export function drawPixelPassenger(
   const shirtHi = shadeHex(baseShirt, 28);
   const shirtDark = shadeHex(baseShirt, -36);
 
-  // 1. Ground contact shadow ellipse for 3D grounding
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
-  ctx.beginPath();
-  ctx.ellipse(
-    12 * s,
-    22.5 * s,
-    (isHogger ? 8.2 : 6.4) * s,
-    1.8 * s,
-    0,
-    0,
-    Math.PI * 2
-  );
-  ctx.fill();
+  // 1. Crisp stepped pixel ground contact shadow for 3D grounding
+  if (isHogger) {
+    px(4, 21.5, 16, 1.5, 'rgba(15, 23, 42, 0.34)');
+    px(6, 23, 12, 1, 'rgba(15, 23, 42, 0.22)');
+  } else {
+    px(6, 21.5, 12, 1.5, 'rgba(15, 23, 42, 0.34)');
+    px(7.5, 23, 9, 1, 'rgba(15, 23, 42, 0.22)');
+  }
 
   // 2. Backpacks / Behind-body props (student backpack, delivery box, guitar neck)
   if (isStudent && !isHogger) {
